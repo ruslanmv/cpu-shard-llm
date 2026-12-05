@@ -1,0 +1,44 @@
+x-worker: &worker
+  image: cpu-mesh:local
+  command: ["python3", "/app/runtime/launch.py", "worker"]
+  init: true
+  environment:
+    CPU_MESH_RPC_HOST: "0.0.0.0"
+    CPU_MESH_THREADS: "${CPU_MESH_THREADS:-2}"
+  networks: [cluster]
+
+services:
+  coordinator:
+    image: cpu-mesh:local
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+    command: ["python3", "/app/runtime/launch.py", "coordinator"]
+    init: true
+    depends_on: [worker-1, worker-2, worker-3]
+    environment:
+      CPU_MESH_HOST: "0.0.0.0"
+      CPU_MESH_PORT: "8080"
+      CPU_MESH_API_KEY: "${CPU_MESH_API_KEY:?Set CPU_MESH_API_KEY in your environment}"
+      CPU_MESH_MODEL: "${CPU_MESH_MODEL:-bartowski/SmolLM2-135M-Instruct-GGUF:Q4_K_M}"
+      CPU_MESH_MODEL_ALIAS: "${CPU_MESH_MODEL_ALIAS:-cpu-mesh}"
+      CPU_MESH_RPC_PEERS: "worker-1:50052,worker-2:50052,worker-3:50052"
+      CPU_MESH_TENSOR_SPLIT: "${CPU_MESH_TENSOR_SPLIT:-1,1,1,1}"
+      CPU_MESH_CONTEXT: "${CPU_MESH_CONTEXT:-1024}"
+      CPU_MESH_THREADS: "${CPU_MESH_THREADS:-2}"
+    ports:
+      - "127.0.0.1:${CPU_MESH_LOCAL_PORT:-8090}:8080"
+    networks: [cluster, default]
+    volumes:
+      - model-cache:/cache
+
+  worker-1: *worker
+  worker-2: *worker
+  worker-3: *worker
+
+networks:
+  cluster:
+    internal: true
+
+volumes:
+  model-cache:
