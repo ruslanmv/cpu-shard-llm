@@ -13,6 +13,8 @@ The software is Apache-2.0. llama.cpp and the model weights retain their own lic
 
 The [four-node rollout plan](docs/four-node-rollout.md) covers physical-host validation, benchmark design, worker recovery, and a Hugging Face Jobs pilot.
 
+To continue development with Claude Code, see the [project instructions](CLAUDE.md) and [implementation handoff](docs/developer-handoff.md).
+
 ## Try four processes locally
 
 Docker Compose starts a coordinator and three remote worker containers. The default 135M model is a quick check that the data path works. Set `CPU_MESH_MODEL` to try another supported GGUF. Only the API is mapped to a host port, on loopback.
