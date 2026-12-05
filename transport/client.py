@@ -122,6 +122,9 @@ class StageClient:
             raise StageError(status, data[:500].decode(errors="replace"))
         header, payload = wire.decode(data)
         timing = {"client_ms": elapsed}
+        for name, field in (("X-Stage-Instance", "instance"), ("X-Stage-Next-Instance", "next_instance")):
+            if headers.get(name):
+                timing[field] = headers[name]
         for name, field in (("X-Stage-Server-Ms", "server_ms"), ("X-Stage-Upstream-Ms", "upstream_ms")):
             if headers.get(name) is not None:
                 timing[field] = float(headers[name])

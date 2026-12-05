@@ -16,7 +16,7 @@ The existing smoke test served SmolLM2 with model weights and KV cache on four C
 
 ## Spaces transport: done
 
-The [stage transport](stage-transport.md) carries signed binary tensor frames between Spaces over HTTPS. It passed byte-exact round trips, credential rejection, timeouts, and payload limits in local tests, in two Docker containers, and on two live CPU Basic Spaces. Between Spaces it measured 8.1 ms p50 for an 8 KiB round trip and 77.7 ms for 4 MiB. The Spaces see 16 CPUs with a 2-CPU quota and host-wide memory figures, so stages must set their thread count and memory budget explicitly. The next Spaces milestone is the four-stage layer split with output equality against the unsharded model.
+The [stage transport](stage-transport.md) carries signed binary tensor frames between Spaces over HTTPS. It passed byte-exact round trips, credential rejection, timeouts, and payload limits in local tests, in two Docker containers, and on two live CPU Basic Spaces. Between Spaces it measured 6.7 ms p50 for an 8 KiB round trip and 67.6 ms for 4 MiB. Restarting a Space caused no failed requests, so stages must detect state loss through the `X-Stage-Instance` header. The Spaces see 16 CPUs on a 2-CPU quota, and their `/proc/meminfo` describes the host, so stages must set their thread count and memory budget explicitly. The next Spaces milestone is the four-stage layer split with output equality against the unsharded model.
 
 ## First change for the Spaces target (original plan)
 

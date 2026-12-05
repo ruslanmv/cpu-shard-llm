@@ -2,7 +2,7 @@
   "label": "hf-spaces-cpu-basic-direct-b",
   "url": "https://ruslanmv-cpu-shard-stage-b.hf.space",
   "mode": "direct",
-  "started": "2026-12-05T18:08:56+00:00",
+  "started": "2026-12-05T18:22:41+00:00",
   "client": {
     "host": "vm",
     "python": "3.13.18",
@@ -10,6 +10,7 @@
   },
   "stage_info": {
     "name": "ruslanmv/cpu-shard-stage-b",
+    "instance": "4805789bbcc34f09",
     "cpu": {
       "logical": 16,
       "usable": 16,
@@ -26,7 +27,7 @@
     },
     "memory": {
       "MemTotal": 132918312960,
-      "MemAvailable": 8827129856,
+      "MemAvailable": 4947128320,
       "cgroup_limit": 16000000000
     },
     "platform": {
@@ -59,20 +60,20 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 38.812,
-        "p50": 41.528,
-        "p95": 45.391,
-        "max": 83.549
+        "min": 41.62,
+        "p50": 42.76,
+        "p95": 97.858,
+        "max": 129.436
       },
       "stage_to_stage_ms": null,
       "server_ms": {
         "n": 30,
-        "min": 0.063,
-        "p50": 0.087,
-        "p95": 0.166,
-        "max": 0.197
+        "min": 0.059,
+        "p50": 0.084,
+        "p95": 0.187,
+        "max": 0.698
       },
-      "client_MBps": 0.39
+      "client_MBps": 0.37
     },
     {
       "payload_bytes": 65536,
@@ -82,20 +83,20 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 46.229,
-        "p50": 47.837,
-        "p95": 63.533,
-        "max": 88.542
+        "min": 48.33,
+        "p50": 50.036,
+        "p95": 102.082,
+        "max": 106.352
       },
       "stage_to_stage_ms": null,
       "server_ms": {
         "n": 30,
-        "min": 0.196,
-        "p50": 0.239,
-        "p95": 0.319,
-        "max": 0.349
+        "min": 0.172,
+        "p50": 0.213,
+        "p95": 0.318,
+        "max": 0.37
       },
-      "client_MBps": 2.62
+      "client_MBps": 2.51
     },
     {
       "payload_bytes": 524288,
@@ -105,20 +106,20 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 50.112,
-        "p50": 52.559,
-        "p95": 105.235,
-        "max": 112.387
+        "min": 53.064,
+        "p50": 55.224,
+        "p95": 61.294,
+        "max": 81.912
       },
       "stage_to_stage_ms": null,
       "server_ms": {
         "n": 30,
-        "min": 0.949,
-        "p50": 1.1,
-        "p95": 1.754,
-        "max": 2.547
+        "min": 0.903,
+        "p50": 1.05,
+        "p95": 1.519,
+        "max": 1.662
       },
-      "client_MBps": 19.03
+      "client_MBps": 18.11
     },
     {
       "payload_bytes": 4194304,
@@ -128,20 +129,20 @@
       "errors": [],
       "client_ms": {
         "n": 10,
-        "min": 129.905,
-        "p50": 132.355,
-        "p95": 134.668,
-        "max": 134.668
+        "min": 116.132,
+        "p50": 133.972,
+        "p95": 150.525,
+        "max": 150.525
       },
       "stage_to_stage_ms": null,
       "server_ms": {
         "n": 10,
-        "min": 7.261,
-        "p50": 7.797,
-        "p95": 9.43,
-        "max": 9.43
+        "min": 6.924,
+        "p50": 7.521,
+        "p95": 14.953,
+        "max": 14.953
       },
-      "client_MBps": 60.45
+      "client_MBps": 59.72
     },
     {
       "payload_bytes": 16777216,
@@ -151,20 +152,20 @@
       "errors": [],
       "client_ms": {
         "n": 10,
-        "min": 420.035,
-        "p50": 432.318,
-        "p95": 610.373,
-        "max": 610.373
+        "min": 383.366,
+        "p50": 417.646,
+        "p95": 427.039,
+        "max": 427.039
       },
       "stage_to_stage_ms": null,
       "server_ms": {
         "n": 10,
-        "min": 27.803,
-        "p50": 29.992,
-        "p95": 41.854,
-        "max": 41.854
+        "min": 26.476,
+        "p50": 30.294,
+        "p95": 38.847,
+        "max": 38.847
       },
-      "client_MBps": 74.02
+      "client_MBps": 76.62
     }
   ],
   "auth": {
@@ -183,7 +184,7 @@
     },
     "client_timeout": {
       "outcome": "timeout",
-      "seconds": 2.11,
+      "seconds": 2.1,
       "timeout": 2.0
     }
   },
@@ -192,7 +193,7 @@
     {
       "name": "health",
       "passed": true,
-      "ms": 36.215
+      "ms": 37.586
     },
     {
       "name": "ruslanmv/cpu-shard-stage-b",
@@ -218,7 +219,7 @@
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 41.528,
+      "p50_ms": 42.76,
       "stage_to_stage_p50_ms": null
     },
     {
@@ -226,7 +227,7 @@
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 47.837,
+      "p50_ms": 50.036,
       "stage_to_stage_p50_ms": null
     },
     {
@@ -234,7 +235,7 @@
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 52.559,
+      "p50_ms": 55.224,
       "stage_to_stage_p50_ms": null
     },
     {
@@ -242,7 +243,7 @@
       "passed": true,
       "correct": 10,
       "requests": 10,
-      "p50_ms": 132.355,
+      "p50_ms": 133.972,
       "stage_to_stage_p50_ms": null
     },
     {
@@ -250,7 +251,7 @@
       "passed": true,
       "correct": 10,
       "requests": 10,
-      "p50_ms": 432.318,
+      "p50_ms": 417.646,
       "stage_to_stage_p50_ms": null
     },
     {
@@ -280,7 +281,7 @@
       "name": "client_times_out_slow_stage",
       "passed": true,
       "outcome": "timeout",
-      "seconds": 2.11,
+      "seconds": 2.1,
       "timeout": 2.0
     }
   ],

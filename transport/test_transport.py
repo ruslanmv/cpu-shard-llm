@@ -122,6 +122,9 @@ class TestStagesOverHttps(unittest.TestCase):
                 self.assertIn("server_ms", timing)
             self.assertIn("upstream_ms", timing)
         self.assertEqual(client.reconnects, 0)
+        self.assertEqual(timing["instance"], self.a.instance)
+        self.assertEqual(timing["next_instance"], self.b.instance)
+        self.assertNotEqual(self.a.instance, self.b.instance)
 
     def test_health_is_public_and_info_is_signed(self):
         status, body, _ = self.client().health()

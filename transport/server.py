@@ -24,6 +24,7 @@ import ssl
 import threading
 import time
 import urllib.parse
+import uuid
 
 from transport import wire
 from transport.client import FRAME_TYPE, StageClient
@@ -125,6 +126,9 @@ class StageServer(http.server.ThreadingHTTPServer):
         self.config = config
         self.tls_context = tls_context
         self.local = threading.local()
+        # Changes on every process start. A restarted stage has lost its state
+        # (KV cache, sessions) even if no request failed, so callers compare it.
+        self.instance = uuid.uuid4().hex[:16]
         super().__init__(address, StageHandler)
 
     def get_request(self):
@@ -172,6 +176,7 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Stage-Instance", self.server.instance)
         for name, value in (extra or {}).items():
             self.send_header(name, value)
         if close:
@@ -267,6 +272,7 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         next_host = urllib.parse.urlsplit(config.next_url).netloc if config.next_url else None
         self._send(200, {
             "name": config.name,
+            "instance": self.server.instance,
             "cpu": _cpu(),
             "memory": _meminfo(),
             "platform": {"machine": platform.machine(), "python": platform.python_version(),
@@ -323,7 +329,7 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         client = self.server.next_client()
         upstream_started = time.perf_counter()
         try:
-            returned, _, _ = client.echo(body, delay_ms=delay_ms)
+            returned, _, upstream = client.echo(body, delay_ms=delay_ms)
         except (TimeoutError, socket.timeout):
             client.close()
             return self._error(504, "next stage timed out")
@@ -339,6 +345,8 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         if returned.get("sha256") != header["sha256"]:
             return self._error(502, "next stage changed the tensor")
         extra["X-Stage-Upstream-Ms"] = f"{upstream_ms:.3f}"
+        if upstream.get("instance"):
+            extra["X-Stage-Next-Instance"] = upstream["instance"]
         extra["X-Stage-Server-Ms"] = f"{(time.perf_counter() - started) * 1000:.3f}"
         self._send(200, body, FRAME_TYPE, extra)
 

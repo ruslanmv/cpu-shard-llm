@@ -2,7 +2,7 @@
   "label": "local-docker-relay",
   "url": "https://localhost:7861",
   "mode": "relay",
-  "started": "2026-12-05T17:57:34+00:00",
+  "started": "2026-12-05T18:23:34+00:00",
   "client": {
     "host": "vm",
     "python": "3.13.18",
@@ -10,6 +10,7 @@
   },
   "stage_info": {
     "name": "stage-a",
+    "instance": "c079f52bc07b41a4",
     "cpu": {
       "logical": 4,
       "usable": 4,
@@ -29,7 +30,7 @@
     },
     "memory": {
       "MemTotal": 16868786176,
-      "MemAvailable": 16172068864,
+      "MemAvailable": 16230313984,
       "cgroup_limit": 17179869184
     },
     "platform": {
@@ -56,27 +57,27 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 0.935,
-        "p50": 1.134,
-        "p95": 1.42,
-        "max": 4.37
+        "min": 1.034,
+        "p50": 1.285,
+        "p95": 1.497,
+        "max": 1.511
       },
       "stage_to_stage_ms": {
         "n": 30,
-        "min": 0.417,
-        "p50": 0.528,
-        "p95": 0.62,
-        "max": 0.823
+        "min": 0.48,
+        "p50": 0.63,
+        "p95": 0.709,
+        "max": 0.756
       },
       "server_ms": {
         "n": 30,
-        "min": 0.453,
-        "p50": 0.565,
-        "p95": 0.651,
-        "max": 0.861
+        "min": 0.518,
+        "p50": 0.669,
+        "p95": 0.751,
+        "max": 0.806
       },
-      "client_MBps": 14.1,
-      "stage_to_stage_MBps": 30.25
+      "client_MBps": 12.44,
+      "stage_to_stage_MBps": 25.38
     },
     {
       "payload_bytes": 65536,
@@ -86,27 +87,27 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 1.307,
-        "p50": 1.509,
-        "p95": 1.845,
-        "max": 2.761
+        "min": 1.529,
+        "p50": 1.794,
+        "p95": 2.271,
+        "max": 2.301
       },
       "stage_to_stage_ms": {
         "n": 30,
-        "min": 0.624,
-        "p50": 0.772,
-        "p95": 0.978,
-        "max": 2.017
+        "min": 0.706,
+        "p50": 0.915,
+        "p95": 1.261,
+        "max": 1.281
       },
       "server_ms": {
         "n": 30,
-        "min": 0.717,
-        "p50": 0.867,
-        "p95": 1.089,
-        "max": 2.114
+        "min": 0.829,
+        "p50": 1.024,
+        "p95": 1.385,
+        "max": 1.399
       },
-      "client_MBps": 83.06,
-      "stage_to_stage_MBps": 162.39
+      "client_MBps": 69.89,
+      "stage_to_stage_MBps": 137.09
     },
     {
       "payload_bytes": 524288,
@@ -116,27 +117,27 @@
       "errors": [],
       "client_ms": {
         "n": 30,
-        "min": 4.32,
-        "p50": 4.612,
-        "p95": 5.79,
-        "max": 6.272
+        "min": 4.696,
+        "p50": 5.071,
+        "p95": 5.665,
+        "max": 6.256
       },
       "stage_to_stage_ms": {
         "n": 30,
-        "min": 2.377,
-        "p50": 2.493,
-        "p95": 3.092,
-        "max": 3.446
+        "min": 2.515,
+        "p50": 2.764,
+        "p95": 3.323,
+        "max": 3.87
       },
       "server_ms": {
         "n": 30,
-        "min": 3.025,
-        "p50": 3.149,
-        "p95": 3.879,
-        "max": 4.036
+        "min": 3.187,
+        "p50": 3.385,
+        "p95": 4.015,
+        "max": 4.48
       },
-      "client_MBps": 216.91,
-      "stage_to_stage_MBps": 401.27
+      "client_MBps": 197.28,
+      "stage_to_stage_MBps": 361.99
     },
     {
       "payload_bytes": 4194304,
@@ -146,27 +147,27 @@
       "errors": [],
       "client_ms": {
         "n": 10,
-        "min": 35.141,
-        "p50": 39.289,
-        "p95": 50.258,
-        "max": 50.258
+        "min": 38.104,
+        "p50": 42.021,
+        "p95": 46.264,
+        "max": 46.264
       },
       "stage_to_stage_ms": {
         "n": 10,
-        "min": 21.515,
-        "p50": 23.089,
-        "p95": 31.305,
-        "max": 31.305
+        "min": 22.445,
+        "p50": 24.733,
+        "p95": 27.773,
+        "max": 27.773
       },
       "server_ms": {
         "n": 10,
-        "min": 26.492,
-        "p50": 28.075,
-        "p95": 36.276,
-        "max": 36.276
+        "min": 27.05,
+        "p50": 30.028,
+        "p95": 32.807,
+        "max": 32.807
       },
-      "client_MBps": 203.63,
-      "stage_to_stage_MBps": 346.5
+      "client_MBps": 190.39,
+      "stage_to_stage_MBps": 323.46
     },
     {
       "payload_bytes": 16777216,
@@ -176,27 +177,27 @@
       "errors": [],
       "client_ms": {
         "n": 10,
-        "min": 157.466,
-        "p50": 162.346,
-        "p95": 182.276,
-        "max": 182.276
+        "min": 162.626,
+        "p50": 175.211,
+        "p95": 192.635,
+        "max": 192.635
       },
       "stage_to_stage_ms": {
         "n": 10,
-        "min": 91.805,
-        "p50": 94.918,
-        "p95": 107.001,
-        "max": 107.001
+        "min": 95.926,
+        "p50": 99.002,
+        "p95": 121.127,
+        "max": 121.127
       },
       "server_ms": {
         "n": 10,
-        "min": 111.456,
-        "p50": 114.561,
-        "p95": 127.216,
-        "max": 127.216
+        "min": 117.137,
+        "p50": 124.002,
+        "p95": 144.177,
+        "max": 144.177
       },
-      "client_MBps": 197.11,
-      "stage_to_stage_MBps": 337.14
+      "client_MBps": 182.64,
+      "stage_to_stage_MBps": 323.23
     }
   ],
   "auth": {
@@ -244,7 +245,7 @@
     {
       "name": "health",
       "passed": true,
-      "ms": 1.076
+      "ms": 1.282
     },
     {
       "name": "stage-a",
@@ -273,40 +274,40 @@
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 1.134,
-      "stage_to_stage_p50_ms": 0.528
+      "p50_ms": 1.285,
+      "stage_to_stage_p50_ms": 0.63
     },
     {
       "name": "round_trip_65536B",
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 1.509,
-      "stage_to_stage_p50_ms": 0.772
+      "p50_ms": 1.794,
+      "stage_to_stage_p50_ms": 0.915
     },
     {
       "name": "round_trip_524288B",
       "passed": true,
       "correct": 30,
       "requests": 30,
-      "p50_ms": 4.612,
-      "stage_to_stage_p50_ms": 2.493
+      "p50_ms": 5.071,
+      "stage_to_stage_p50_ms": 2.764
     },
     {
       "name": "round_trip_4194304B",
       "passed": true,
       "correct": 10,
       "requests": 10,
-      "p50_ms": 39.289,
-      "stage_to_stage_p50_ms": 23.089
+      "p50_ms": 42.021,
+      "stage_to_stage_p50_ms": 24.733
     },
     {
       "name": "round_trip_16777216B",
       "passed": true,
       "correct": 10,
       "requests": 10,
-      "p50_ms": 162.346,
-      "stage_to_stage_p50_ms": 94.918
+      "p50_ms": 175.211,
+      "stage_to_stage_p50_ms": 99.002
     },
     {
       "name": "rejects_bad_credentials",
