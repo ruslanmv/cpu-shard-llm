@@ -1,0 +1,152 @@
+{
+ "model": "Qwen/Qwen3-0.6B",
+ "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+ "ranges": "0-9,9-18,18-27,27-28",
+ "balance": "compute",
+ "corpus": {
+  "repo": "Salesforce/wikitext",
+  "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "file": "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+  "windows": 6,
+  "window_tokens": 512
+ },
+ "torch": "2.15.0+cpu",
+ "threads": 4,
+ "rows": [
+  {
+   "setting": "f32",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 27.2423,
+   "top1_agreement": 1.0,
+   "mean_kl": 0.0,
+   "stage_seconds": [
+    2.45,
+    2.42,
+    2.46,
+    2.6
+   ]
+  },
+  {
+   "setting": "bf16",
+   "dtype": "bf16",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 27.2255,
+   "top1_agreement": 0.97684,
+   "mean_kl": 0.000725,
+   "stage_seconds": [
+    1.05,
+    0.84,
+    0.81,
+    0.92
+   ]
+  },
+  {
+   "setting": "f32+wire-bf16",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "bf16",
+   "perplexity": 27.2417,
+   "top1_agreement": 0.99837,
+   "mean_kl": 1e-05,
+   "stage_seconds": [
+    2.8,
+    2.78,
+    2.9,
+    2.75
+   ]
+  },
+  {
+   "setting": "int8-tensor",
+   "dtype": "f32",
+   "quant": "int8-tensor",
+   "wire": "f32",
+   "perplexity": 92.5304,
+   "top1_agreement": 0.47945,
+   "mean_kl": 1.341271,
+   "stage_seconds": [
+    1.36,
+    1.32,
+    1.33,
+    1.4
+   ]
+  },
+  {
+   "setting": "int8-channel",
+   "dtype": "f32",
+   "quant": "int8-channel",
+   "wire": "f32",
+   "perplexity": 81.5671,
+   "top1_agreement": 0.49641,
+   "mean_kl": 1.226882,
+   "stage_seconds": [
+    1.2,
+    1.32,
+    1.52,
+    1.35
+   ]
+  },
+  {
+   "setting": "int8w",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "f32",
+   "perplexity": 27.5095,
+   "top1_agreement": 0.96412,
+   "mean_kl": 0.004562,
+   "stage_seconds": [
+    2.78,
+    2.8,
+    2.81,
+    3.77
+   ]
+  },
+  {
+   "setting": "int4-g32",
+   "dtype": "f32",
+   "quant": "int4-g32",
+   "wire": "f32",
+   "perplexity": 34.347,
+   "top1_agreement": 0.74886,
+   "mean_kl": 0.254666,
+   "stage_seconds": [
+    3.77,
+    4.1,
+    4.25,
+    4.35
+   ]
+  },
+  {
+   "setting": "int4-g32-head8",
+   "dtype": "f32",
+   "quant": "int4-g32-head8",
+   "wire": "f32",
+   "perplexity": 33.2382,
+   "top1_agreement": 0.7668,
+   "mean_kl": 0.230196,
+   "stage_seconds": [
+    3.74,
+    3.9,
+    4.24,
+    4.36
+   ]
+  },
+  {
+   "setting": "int4-g128-head8",
+   "dtype": "f32",
+   "quant": "int4-g128-head8",
+   "wire": "f32",
+   "perplexity": 41.1139,
+   "top1_agreement": 0.65982,
+   "mean_kl": 0.438698,
+   "stage_seconds": [
+    3.51,
+    3.43,
+    3.73,
+    3.97
+   ]
+  }
+ ]
+}

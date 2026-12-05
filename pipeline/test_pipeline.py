@@ -167,6 +167,28 @@ class TestPipelineOverHttp(unittest.TestCase):
         chain = self.runtimes[0].chain()
         self.assertEqual([entry["stage"] for entry in chain], [0, 1, 2, 3])
 
+    def test_speculative_decoding_equals_greedy(self):
+        prompt = list(range(7, 31))
+        expected = self.expected(prompt, 20)
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=16)
+        # A perfect draft (the target itself) and a poor draft (other weights).
+        perfect = Stage(self.local[0].c, 0, self.local[0].c.layers)
+        state = {}
+        for index, stage in enumerate(self.local):
+            for name, value in stage.state_dict().items():
+                if name.startswith("layers."):
+                    layer, rest = name.split(".", 2)[1:]
+                    name = f"layers.{int(layer) + stage.start}.{rest}"
+                state[name] = value
+        perfect.load_state_dict(state)
+        poor = Stage(self.local[0].c, 0, self.local[0].c.layers)
+        for draft, label in ((perfect, "perfect"), (poor, "poor")):
+            stats = {}
+            got = list(coordinator.speculate(prompt, 20, draft.eval(), k=4, stats=stats))
+            self.assertEqual(got, expected, label)
+            if label == "perfect":
+                self.assertEqual(stats["accepted"], stats["proposed"])
+
     def test_lost_session_is_replayed_with_identical_output(self):
         prompt = list(range(50, 70))
         coordinator = Coordinator(self.runtimes[0], prefill_chunk=8)
@@ -181,6 +203,17 @@ class TestPipelineOverHttp(unittest.TestCase):
         got = list(coordinator.generate(prompt, 12, on_step=on_step))
         self.assertEqual(got, self.expected(prompt, 12))
         self.assertEqual(coordinator.replays, 1)
+
+    def test_bf16_stage_accepts_f32_and_bf16_activations(self):
+        from pipeline.runtime import to_bytes
+        stage, manifest = load_stage(Path(self.tmp.name) / "stages" / "stage-3", dtype="bf16")
+        runtime = StageRuntime(stage, manifest)
+        for wire_dtype, torch_dtype in (("f32", torch.float32), ("bf16", torch.bfloat16)):
+            hidden = torch.randn(1, 3, 64).to(torch_dtype)
+            frame = wire.encode(to_bytes(hidden), wire_dtype, [1, 3, 64], revision="r1", session=wire_dtype,
+                                position=0, stage=3)
+            result, _ = runtime.forward_route(*wire.decode(frame))
+            self.assertEqual(len(wire.decode(result)[0]["options"]["tokens"]), 1)
 
     def test_stages_reject_wrong_revision_stage_and_position(self):
         client = StageClient(self.stage1_url, KEY, use_env_proxy=False)

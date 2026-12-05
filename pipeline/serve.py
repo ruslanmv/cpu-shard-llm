@@ -23,7 +23,7 @@ import uuid
 import torch
 
 from pipeline.runtime import Coordinator, SessionLost, StageRuntime
-from pipeline.runtime_stage import load_stage
+from pipeline.runtime_stage import load_from_hub, load_stage
 from transport.server import Config, RouteError, serve as serve_transport
 
 LOG = logging.getLogger("pipeline")
@@ -42,18 +42,29 @@ def stage_dir(env):
 def build_runtime(env):
     threads = int(env.get("STAGE_THREADS") or env.get("CPU_CORES") or os.cpu_count())
     torch.set_num_threads(threads)
-    directory = stage_dir(env)
     started = time.perf_counter()
-    stage, manifest = load_stage(directory, env.get("STAGE_DTYPE", "f32"), env.get("STAGE_QUANT") or None)
+    dtype, quant = env.get("STAGE_DTYPE", "f32"), env.get("STAGE_QUANT") or None
+    if env.get("STAGE_SOURCE_REPO"):
+        from huggingface_hub import snapshot_download
+        repo, revision = env["STAGE_SOURCE_REPO"], env["STAGE_SOURCE_REVISION"]
+        stage, manifest = load_from_hub(repo, revision, env["STAGE_RANGES"], int(env["STAGE_INDEX"]), dtype, quant)
+        directory = Path(snapshot_download(repo, revision=revision, allow_patterns=[
+            "tokenizer*", "vocab.json", "merges.txt", "special_tokens_map.json", "config.json",
+            "generation_config.json", "chat_template.jinja"])) if int(env["STAGE_INDEX"]) == 0 else None
+    else:
+        directory = stage_dir(env)
+        stage, manifest = load_stage(directory, dtype, quant)
     LOG.info("stage %s/%s layers %s-%s loaded in %.1fs, threads=%d dtype=%s quant=%s",
              manifest["stage"], manifest["stages"], manifest["start"], manifest["end"],
-             time.perf_counter() - started, threads, env.get("STAGE_DTYPE", "f32"), env.get("STAGE_QUANT"))
+             time.perf_counter() - started, threads, dtype, quant)
     runtime = StageRuntime(
         stage, manifest, next_url=env.get("STAGE_NEXT_URL"),
         next_key=(env.get("STAGE_NEXT_KEY") or env.get("STAGE_KEY", "")).encode(),
         next_cafile=env.get("STAGE_NEXT_CAFILE"), next_timeout=float(env.get("STAGE_NEXT_TIMEOUT", 120)),
         next_hf_token=env.get("STAGE_NEXT_HF_TOKEN"), max_sessions=int(env.get("STAGE_MAX_SESSIONS", 16)),
         wire_dtype=env.get("STAGE_WIRE_DTYPE", "f32"))
+    runtime.settings = {"dtype": dtype, "quant": quant, "threads": threads,
+                        "wire": env.get("STAGE_WIRE_DTYPE", "f32"), "load_s": round(time.perf_counter() - started, 1)}
     return runtime, directory
 
 
@@ -78,6 +89,7 @@ class Api:
         self.api_key = api_key
         self.expected_stages = expected_stages
         self.max_tokens = max_tokens
+        self.draft, self.spec_k = None, 4
         self.ready_cache = (0.0, False, None)
         self.stop_ids = {t for t in (tokenizer.eos_token_id, tokenizer.pad_token_id) if t is not None}
         im_end = tokenizer.convert_tokens_to_ids("<|im_end|>")
@@ -176,11 +188,13 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
         started = time.perf_counter()
         first_token_at = None
 
-        def chunk(delta, finish_reason=None, usage=None):
+        def chunk(delta, finish_reason=None, usage=None, stats=None):
             body = {"id": completion_id, "object": "chat.completion.chunk", "created": created,
                     "model": api.alias, "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
             if usage is not None:
                 body["choices"], body["usage"] = [], usage
+            if stats is not None:
+                body["cpu_shard"] = stats
             self.wfile.write(f"data: {json.dumps(body)}\n\n".encode())
             self.wfile.flush()
 
@@ -193,9 +207,18 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             chunk({"role": "assistant", "content": ""})
         generated = 0
+        extra = request.get("cpu_shard") or {}
+        spec_stats = {}
+        use_draft = (api.draft is not None and options["temperature"] == 0
+                     and extra.get("speculative", True))
+        if use_draft:
+            tokens_iter = api.coordinator.speculate(prompt, max_tokens, api.draft, k=int(extra.get("k", api.spec_k)),
+                                                    stop=api.stop_ids, on_step=steps.append, stats=spec_stats)
+        else:
+            tokens_iter = api.coordinator.generate(prompt, max_tokens, options, stop=api.stop_ids,
+                                                   on_step=steps.append)
         try:
-            for token in api.coordinator.generate(prompt, max_tokens, options, stop=api.stop_ids,
-                                                  on_step=steps.append):
+            for token in tokens_iter:
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
                 if token in api.stop_ids:
@@ -227,10 +250,13 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
                  "total_tokens": len(prompt) + generated}
         stats = summarize(steps, started, first_token_at, done, len(prompt))
         stats["completion_token_ids"] = token_ids
+        if use_draft:
+            stats["speculative"] = {**spec_stats, "k": int(extra.get("k", api.spec_k)),
+                                    "decode_tok_s": round(max(generated - 1, 0) / max(done - (first_token_at or done), 1e-9), 3)}
         if stream:
             chunk({}, finish)
             if include_usage:
-                chunk(None, usage=usage)
+                chunk(None, usage=usage, stats=stats)
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
             LOG.info("stats %s", json.dumps(stats))
@@ -277,8 +303,8 @@ class ApiServer(http.server.ThreadingHTTPServer):
 
 
 def tokenizer_dir(directory, env):
-    for candidate in (env.get("STAGE_TOKENIZER"), directory / "tokenizer", directory.parent / "tokenizer"):
-        if candidate and Path(candidate).exists():
+    for candidate in (env.get("STAGE_TOKENIZER"), directory / "tokenizer", directory.parent / "tokenizer", directory):
+        if candidate and (Path(candidate) / "tokenizer_config.json").exists():
             return Path(candidate)
     raise FileNotFoundError("tokenizer files not found; set STAGE_TOKENIZER")
 
@@ -308,6 +334,15 @@ def main(argv=None, env=os.environ):
         api = Api(Coordinator(runtime, prefill_chunk=int(env.get("STAGE_PREFILL_CHUNK", 512))), tokenizer,
                   env.get("CPU_MESH_MODEL_ALIAS", "cpu-mesh"), api_key, runtime.count,
                   max_tokens=int(env.get("CPU_MESH_MAX_TOKENS", 1024)))
+        if env.get("STAGE_DRAFT_REPO"):
+            from pipeline.model import ModelConfig
+            from huggingface_hub import hf_hub_download
+            config = ModelConfig(json.loads(Path(hf_hub_download(env["STAGE_DRAFT_REPO"], "config.json",
+                                                                 revision=env["STAGE_DRAFT_REVISION"])).read_text()))
+            api.draft, _ = load_from_hub(env["STAGE_DRAFT_REPO"], env["STAGE_DRAFT_REVISION"], f"0-{config.layers}", 0,
+                                         env.get("STAGE_DRAFT_DTYPE", "bf16"), env.get("STAGE_DRAFT_QUANT") or None)
+            api.spec_k = int(env.get("STAGE_SPEC_K", 4))
+            LOG.info("speculative draft %s loaded, k=%d", env["STAGE_DRAFT_REPO"], api.spec_k)
         server = ApiServer((args.host, args.port), api)
         LOG.info("coordinator serving the OpenAI API on %d", args.port)
     try:

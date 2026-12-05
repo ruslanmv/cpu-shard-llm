@@ -40,6 +40,25 @@ def from_bytes(payload, dtype, shape):
     return torch.frombuffer(bytearray(payload), dtype=torch_dtype).reshape(shape)
 
 
+def process_memory():
+    """Current and peak resident memory of this process, and the cgroup limit, in bytes."""
+    memory = {}
+    try:
+        with open("/proc/self/status") as handle:
+            for line in handle:
+                if line.startswith(("VmRSS:", "VmHWM:")):
+                    memory["rss" if line.startswith("VmRSS") else "peak_rss"] = int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.peak"):
+        try:
+            raw = open(path).read().strip()
+            memory["cgroup_" + path.rsplit(".", 1)[1]] = None if raw == "max" else int(raw)
+        except (OSError, ValueError):
+            pass
+    return memory
+
+
 def sample(logits, options, position):
     """Greedy unless temperature > 0. Seeded per position so replays repeat."""
     temperature = float(options.get("temperature") or 0)
@@ -67,6 +86,7 @@ class StageRuntime:
         self.wire_dtype = wire_dtype
         self.lock = threading.Lock()
         self.instance = uuid.uuid4().hex[:16]
+        self.settings = {}
         self.next = None
         if not self.last:
             if not next_url:
@@ -94,13 +114,16 @@ class StageRuntime:
         if header.get("stage") != self.index:
             raise RouteError(409, f"frame for stage {header.get('stage')} reached stage {self.index}")
         x = from_bytes(payload, header["dtype"], header["shape"])
+        if not self.first:  # the wire dtype can differ from this stage's compute dtype
+            x = x.to(getattr(self.stage, "compute_dtype", x.dtype))
         payload, dtype, shape, context = self.step(header["session"], header["position"], x,
                                                    header.get("options") or {})
         return wire.encode(payload, dtype, shape, **context), {}
 
     def chain_route(self, header, payload):
         mine = {"stage": self.index, "instance": self.instance, "revision": self.revision,
-                "layers": [self.manifest["start"], self.manifest["end"]]}
+                "layers": [self.manifest["start"], self.manifest["end"]], "settings": self.settings,
+                "memory": process_memory()}
         chain = [mine]
         if self.next:
             downstream, _, _ = self.client().chain(wire.encode(b"", "u8", [0], stage=self.index + 1))
@@ -119,20 +142,27 @@ class StageRuntime:
             elif cache is None:
                 raise RouteError(409, f"session-lost: stage {self.index} has no session {session}")
             elif cache.length != position:
-                raise RouteError(409, f"session-lost: stage {self.index} is at {cache.length}, not {position}")
+                # Speculative decoding drops rejected draft tokens by rewinding.
+                if not (options.get("rewind") and position < cache.length):
+                    raise RouteError(409, f"session-lost: stage {self.index} is at {cache.length}, not {position}")
+                cache.length = position
             self.sessions[session] = cache
             self.sessions.move_to_end(session)
             while len(self.sessions) > self.max_sessions:
                 self.sessions.popitem(last=False)
-            out = self.stage(x, cache)
+            out = self.stage(x, cache, logits_for="all" if options.get("all_tokens") else "last")
             kv_bytes = cache.nbytes()
         compute_ms = (time.perf_counter() - started) * 1000
         mine = {"stage": self.index, "compute_ms": round(compute_ms, 3), "kv_bytes": kv_bytes,
                 "tokens": int(x.shape[1])}
         if self.last:
             logits = out[:, -1]
-            tokens = sample(logits, options, position + x.shape[1])
-            result = {"tokens": tokens.tolist(), "timings": [mine]}
+            if options.get("all_tokens"):
+                # Greedy choice after every input position, for draft verification.
+                result = {"tokens": out[0].argmax(-1).tolist(), "timings": [mine]}
+            else:
+                tokens = sample(logits, options, position + x.shape[1])
+                result = {"tokens": tokens.tolist(), "timings": [mine]}
             if options.get("logits"):
                 return to_bytes(logits.float()), "f32", list(logits.shape), dict(options=result)
             return b"", "u8", [0], dict(options=result)
@@ -228,6 +258,76 @@ class Coordinator:
                         return
                     position = len(prompt) + len(generated) - 1
                     result = self._call(session, position, [token], options)
+            except (SessionLost, StageUnavailable) as error:
+                replays += 1
+                self.replays += 1
+                if replays > self.max_replays:
+                    raise
+                if isinstance(error, StageUnavailable):
+                    self._wait_for_chain()
+
+    def speculate(self, prompt, max_tokens, draft, k=4, stop=(), on_step=None, stats=None):
+        """Greedy speculative decoding with a local draft model. Yields token IDs.
+
+        The draft proposes k tokens; one pipeline pass scores the last accepted
+        token plus the k proposals and returns the target's greedy token after
+        each. The longest agreeing prefix is kept, plus the target's own next
+        token, so the output equals plain greedy decoding of the target.
+        Rejected positions are dropped by rewinding every stage's cache.
+        """
+        stats = stats if stats is not None else {}
+        stats.update(rounds=0, proposed=0, accepted=0, draft_ms=0.0, verify_ms=0.0)
+        session = uuid.uuid4().hex
+        verify = {"all_tokens": True, "rewind": True}
+        generated, replays = [], 0
+        while True:
+            try:
+                if not generated:
+                    result = self._prefill(session, prompt, {})
+                    if on_step:
+                        on_step(result)
+                    generated.append(result["tokens"][0])
+                    yield generated[-1]
+                else:  # replay after state loss
+                    self._prefill(session, prompt + generated[:-1], {})
+                d_cache, d_len = draft.new_cache(), 0
+                with torch.inference_mode():
+                    draft(torch.tensor([prompt + generated[:-1]]), d_cache)
+                d_len = len(prompt) + len(generated) - 1
+                while generated[-1] not in stop and len(generated) < max_tokens:
+                    position = len(prompt) + len(generated) - 1   # where generated[-1] goes
+                    budget = min(k, max_tokens - len(generated) - 1)
+                    started = time.perf_counter()
+                    # Bring the draft cache to `position`, then propose `budget` tokens.
+                    d_cache.length = min(d_cache.length, position)
+                    feed = (prompt + generated)[d_cache.length:position + 1]
+                    proposals = []
+                    with torch.inference_mode():
+                        for _ in range(budget):
+                            logits = draft(torch.tensor([feed]), d_cache)
+                            proposals.append(int(logits[0, -1].argmax()))
+                            if proposals[-1] in stop:
+                                break
+                            feed = proposals[-1:]
+                    stats["draft_ms"] += (time.perf_counter() - started) * 1000
+                    started = time.perf_counter()
+                    result = self._call(session, position, [generated[-1]] + proposals, verify)
+                    stats["verify_ms"] += (time.perf_counter() - started) * 1000
+                    if on_step:
+                        on_step(result)
+                    target = result["tokens"]
+                    accepted = 0
+                    while accepted < len(proposals) and proposals[accepted] == target[accepted]:
+                        accepted += 1
+                    stats["rounds"] += 1
+                    stats["proposed"] += len(proposals)
+                    stats["accepted"] += accepted
+                    for token in proposals[:accepted] + [target[accepted]]:
+                        generated.append(token)
+                        yield token
+                        if token in stop or len(generated) >= max_tokens:
+                            return
+                return
             except (SessionLost, StageUnavailable) as error:
                 replays += 1
                 self.replays += 1
