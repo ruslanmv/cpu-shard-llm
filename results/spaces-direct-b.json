@@ -1,0 +1,288 @@
+{
+  "label": "hf-spaces-cpu-basic-direct-b",
+  "url": "https://ruslanmv-cpu-shard-stage-b.hf.space",
+  "mode": "direct",
+  "started": "2026-12-05T18:08:56+00:00",
+  "client": {
+    "host": "vm",
+    "python": "3.13.18",
+    "proxy": true
+  },
+  "stage_info": {
+    "name": "ruslanmv/cpu-shard-stage-b",
+    "cpu": {
+      "logical": 16,
+      "usable": 16,
+      "cgroup_quota": 2.0,
+      "model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "isa": [
+        "avx",
+        "avx2",
+        "avx512_vnni",
+        "avx512f",
+        "f16c",
+        "fma"
+      ]
+    },
+    "memory": {
+      "MemTotal": 132918312960,
+      "MemAvailable": 8827129856,
+      "cgroup_limit": 16000000000
+    },
+    "platform": {
+      "machine": "x86_64",
+      "python": "3.12.16",
+      "kernel": "6.12.115-140.210.amzn2023.x86_64"
+    },
+    "space": {
+      "SPACE_ID": "ruslanmv/cpu-shard-stage-b",
+      "SPACE_HOST": "ruslanmv-cpu-shard-stage-b.hf.space",
+      "CPU_CORES": "2",
+      "MEMORY": "16.0G",
+      "HF_SPACE_GPU_COUNT": "0"
+    },
+    "gpu_visible": false,
+    "limits": {
+      "max_body": 67108864,
+      "read_timeout": 10.0,
+      "next_timeout": 10.0
+    },
+    "test_hooks": true,
+    "next": null
+  },
+  "round_trips": [
+    {
+      "payload_bytes": 8192,
+      "frame_bytes": 8383,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 38.812,
+        "p50": 41.528,
+        "p95": 45.391,
+        "max": 83.549
+      },
+      "stage_to_stage_ms": null,
+      "server_ms": {
+        "n": 30,
+        "min": 0.063,
+        "p50": 0.087,
+        "p95": 0.166,
+        "max": 0.197
+      },
+      "client_MBps": 0.39
+    },
+    {
+      "payload_bytes": 65536,
+      "frame_bytes": 65728,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 46.229,
+        "p50": 47.837,
+        "p95": 63.533,
+        "max": 88.542
+      },
+      "stage_to_stage_ms": null,
+      "server_ms": {
+        "n": 30,
+        "min": 0.196,
+        "p50": 0.239,
+        "p95": 0.319,
+        "max": 0.349
+      },
+      "client_MBps": 2.62
+    },
+    {
+      "payload_bytes": 524288,
+      "frame_bytes": 524482,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 50.112,
+        "p50": 52.559,
+        "p95": 105.235,
+        "max": 112.387
+      },
+      "stage_to_stage_ms": null,
+      "server_ms": {
+        "n": 30,
+        "min": 0.949,
+        "p50": 1.1,
+        "p95": 1.754,
+        "max": 2.547
+      },
+      "client_MBps": 19.03
+    },
+    {
+      "payload_bytes": 4194304,
+      "frame_bytes": 4194500,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 129.905,
+        "p50": 132.355,
+        "p95": 134.668,
+        "max": 134.668
+      },
+      "stage_to_stage_ms": null,
+      "server_ms": {
+        "n": 10,
+        "min": 7.261,
+        "p50": 7.797,
+        "p95": 9.43,
+        "max": 9.43
+      },
+      "client_MBps": 60.45
+    },
+    {
+      "payload_bytes": 16777216,
+      "frame_bytes": 16777414,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 420.035,
+        "p50": 432.318,
+        "p95": 610.373,
+        "max": 610.373
+      },
+      "stage_to_stage_ms": null,
+      "server_ms": {
+        "n": 10,
+        "min": 27.803,
+        "p50": 29.992,
+        "p95": 41.854,
+        "max": 41.854
+      },
+      "client_MBps": 74.02
+    }
+  ],
+  "auth": {
+    "unsigned": 401,
+    "wrong_key": 401,
+    "stale_timestamp": 401,
+    "signature_for_other_path": 401,
+    "info_unsigned": 401,
+    "tampered_body": 400
+  },
+  "timeouts": {
+    "partial_body": {
+      "status": 408,
+      "seconds": 10.07,
+      "read_timeout": 10.0
+    },
+    "client_timeout": {
+      "outcome": "timeout",
+      "seconds": 2.11,
+      "timeout": 2.0
+    }
+  },
+  "reconnects": 0,
+  "checks": [
+    {
+      "name": "health",
+      "passed": true,
+      "ms": 36.215
+    },
+    {
+      "name": "ruslanmv/cpu-shard-stage-b",
+      "passed": true,
+      "cpu": {
+        "logical": 16,
+        "usable": 16,
+        "cgroup_quota": 2.0,
+        "model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+        "isa": [
+          "avx",
+          "avx2",
+          "avx512_vnni",
+          "avx512f",
+          "f16c",
+          "fma"
+        ]
+      },
+      "gpu_visible": false
+    },
+    {
+      "name": "round_trip_8192B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 41.528,
+      "stage_to_stage_p50_ms": null
+    },
+    {
+      "name": "round_trip_65536B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 47.837,
+      "stage_to_stage_p50_ms": null
+    },
+    {
+      "name": "round_trip_524288B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 52.559,
+      "stage_to_stage_p50_ms": null
+    },
+    {
+      "name": "round_trip_4194304B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 132.355,
+      "stage_to_stage_p50_ms": null
+    },
+    {
+      "name": "round_trip_16777216B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 432.318,
+      "stage_to_stage_p50_ms": null
+    },
+    {
+      "name": "rejects_bad_credentials",
+      "passed": true,
+      "statuses": {
+        "unsigned": 401,
+        "wrong_key": 401,
+        "stale_timestamp": 401,
+        "signature_for_other_path": 401,
+        "info_unsigned": 401
+      }
+    },
+    {
+      "name": "rejects_tampered_body",
+      "passed": true,
+      "status": 400
+    },
+    {
+      "name": "stage_times_out_partial_body",
+      "passed": true,
+      "status": 408,
+      "seconds": 10.07,
+      "read_timeout": 10.0
+    },
+    {
+      "name": "client_times_out_slow_stage",
+      "passed": true,
+      "outcome": "timeout",
+      "seconds": 2.11,
+      "timeout": 2.0
+    }
+  ],
+  "passed": true
+}

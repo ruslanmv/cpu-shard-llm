@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m unittest -v deploy.test_hf_jobs
-      - run: python -m py_compile runtime/launch.py integrations/ollabridge/verify.py
+      - run: python -m unittest -v deploy.test_hf_jobs transport.test_transport
+      - run: python -m py_compile runtime/launch.py integrations/ollabridge/verify.py spaces/stage-transport/deploy.py
       - run: docker compose config --quiet
         env:
           CPU_MESH_API_KEY: config-validation-only

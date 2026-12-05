@@ -14,7 +14,11 @@ The existing smoke test served SmolLM2 with model weights and KV cache on four C
 | [`deploy/hf_jobs.py`](../deploy/hf_jobs.py) and [`deploy/test_hf_jobs.py`](../deploy/test_hf_jobs.py) | Plan, start, inspect, and stop a private group of CPU Jobs, with mocked lifecycle tests. |
 | [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) | Runs launcher tests, syntax checks, and Compose configuration validation. |
 
-## First change for the Spaces target
+## Spaces transport: done
+
+The [stage transport](stage-transport.md) carries signed binary tensor frames between Spaces over HTTPS. It passed byte-exact round trips, credential rejection, timeouts, and payload limits in local tests, in two Docker containers, and on two live CPU Basic Spaces. Between Spaces it measured 8.1 ms p50 for an 8 KiB round trip and 77.7 ms for 4 MiB. The Spaces see 16 CPUs with a 2-CPU quota and host-wide memory figures, so stages must set their thread count and memory budget explicitly. The next Spaces milestone is the four-stage layer split with output equality against the unsharded model.
+
+## First change for the Spaces target (original plan)
 
 Build the smallest feasibility fixture in the [CPU Spaces research plan](cpu-spaces-algorithm-research.md). Start with an authenticated binary tensor request between two eligible CPU Basic Spaces. Measure latency and payload limits, then exercise a small checkpoint across four stages. Keep the model revision and inputs fixed so output equality and timing can be compared with the single-instance reference. If platform access blocks the live probe, validate the fixture locally and record the pending Spaces check.
 
@@ -37,7 +41,7 @@ Build the smallest feasibility fixture in the [CPU Spaces research plan](cpu-spa
 Run the existing checks from the repository root before opening a PR. For runtime changes, also run the small-model Compose verifier and the relevant worker-failure test.
 
 ```bash
-python3 -m unittest -v deploy.test_hf_jobs
+python3 -m unittest -v deploy.test_hf_jobs transport.test_transport
 python3 -m py_compile runtime/launch.py integrations/ollabridge/verify.py
 CPU_MESH_API_KEY=config-validation-only docker compose config --quiet
 ```
