@@ -1,0 +1,41 @@
+# Development handoff
+
+## Current state
+
+The [four-node rollout plan](four-node-rollout.md) and the [local and cloud runbooks](../README.md) are in `main`. The starting runtime pins llama.cpp `b12977`, launches a CPU RPC worker on the coordinator, and connects to the configured peers over private TCP. Run instructions and API names are in the README.
+
+The existing smoke test served SmolLM2 with model weights and KV cache on four CPU worker processes on one machine. Authentication, model discovery, JSON chat, and SSE chat passed locally through OllaBridge Cloud. A four-physical-PC benchmark and live Hugging Face Jobs pilot are still pending. Hugging Face submission, partial rollback, and cancellation have mocked coverage in CI.
+
+| File | Role |
+|---|---|
+| [`runtime/launch.py`](../runtime/launch.py) | Builds the ordered RPC list, launches the worker and inference server, and supervises child processes. |
+| [`runtime/Dockerfile`](../runtime/Dockerfile) and [`compose.yaml`](../compose.yaml) | Pin the CPU binaries and provide the four-worker local fixture. Compose publishes the HTTP API on host loopback. |
+| [`integrations/ollabridge/verify.py`](../integrations/ollabridge/verify.py) | Checks direct API auth, model discovery, JSON chat, and SSE. Accepts an OllaBridge gateway URL to check routed traffic. |
+| [`deploy/hf_jobs.py`](../deploy/hf_jobs.py) and [`deploy/test_hf_jobs.py`](../deploy/test_hf_jobs.py) | Plan, start, inspect, and stop a private group of CPU Jobs, with mocked lifecycle tests. |
+| [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) | Runs launcher tests, syntax checks, and Compose configuration validation. |
+
+## First change to implement
+
+**Require every configured CPU worker at startup.** In `run_coordinator()` in `runtime/launch.py`, `rpc_nodes()` yields the loopback worker followed by the remote peers. `wait_for_nodes()` verifies that each port accepts a TCP connection before launching `llama-server`. A remote worker can disappear in the interval before native device discovery. The pinned binary can skip an unreachable RPC endpoint, so a successful `--list-devices` exit status alone is insufficient.
+
+1. Reproduce the missing-peer case with the pinned CPU binary and a small GGUF. Confirm how the binary maps RPC endpoints to device names. In an earlier test, an explicit `--device RPC0,RPC1` after `--rpc` worked for two healthy workers and caused startup to fail when the second worker was absent. Use the same approach if it covers the tested four-worker topology, and preserve the configured peer order and split ratios.
+2. Add focused regression coverage for command construction and a worker missing at native startup. The failure must prevent a ready inference endpoint and identify the missing worker in the logs. Account for the local worker when deriving the expected device count.
+3. Run the existing four-worker Compose fixture with SmolLM2. Set `LLAMA_ARG_LOG_VERBOSITY=4` on the coordinator to verify model and KV-cache buffers for all four addresses, then run the inference verifier. Repeat with a worker unavailable and record the failure. Keep the worker RPC port private during both runs. [Pinned RPC documentation](https://github.com/ggml-org/llama.cpp/blob/b12977/tools/rpc/README.md), [Compose smoke test](../README.md#try-four-processes-locally)
+
+## Follow-up milestones
+
+1. **Worker health after startup.** `monitor()` currently watches local child processes. In a smoke test, stopping a remote worker left `/health` responding with 200 until the next chat disconnected and the coordinator exited. Add a bounded failure signal and test recovery with a restored worker. A TCP probe detects an unreachable listener. Testing a stalled RPC protocol requires a stronger signal. Treat an interrupted stream as a failed request and verify readiness returns only with the full cluster.
+2. **Benchmark and memory budget.** Add a repeatable HTTP benchmark and publish one four-physical-PC result with model revision, image digest, network measurements, per-node memory, model and KV placement, time to first token, and decode rate. Record throughput for both a sharded model and independent replicas where the checkpoint fits. Use actual available RAM and any container limit in placement decisions. The pinned CPU backend can report total physical RAM as free. [Benchmark matrix and release checks](four-node-rollout.md), [Pinned CPU memory reporting](https://github.com/ggml-org/llama.cpp/blob/b12977/ggml/src/ggml-cpu/ggml-cpu.cpp#L365-L388)
+3. **Hugging Face Jobs lifecycle.** Treat the dry-run as the default. Add bounded readiness and cleanup for the whole private job group. Run a live pilot after the operator authorizes a compute budget. Verify the replacement endpoint before changing the upstream URL for the stable OllaBridge model alias. [Jobs pilot acceptance](four-node-rollout.md#4-run-a-bounded-hugging-face-jobs-pilot)
+
+## Local checks
+
+Run the existing checks from the repository root before opening a PR. For runtime changes, also run the small-model Compose verifier and the relevant worker-failure test.
+
+```bash
+python3 -m unittest -v deploy.test_hf_jobs
+python3 -m py_compile runtime/launch.py integrations/ollabridge/verify.py
+CPU_MESH_API_KEY=config-validation-only docker compose config --quiet
+```
+
+Record which tests used local processes or containers and which ran on physical hosts or live cloud Jobs. When the first change lands, update this handoff with its test evidence and the next open milestone.
