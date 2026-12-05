@@ -13,6 +13,8 @@ The software is Apache-2.0. llama.cpp and the model weights retain their own lic
 
 The [four-node rollout plan](docs/four-node-rollout.md) targets distributed inference on Hugging Face CPU Spaces. Its [algorithm research plan](docs/cpu-spaces-algorithm-research.md) defines the Spaces feasibility test and the performance and quality comparison against GPU inference.
 
+The first Spaces milestone, an [authenticated binary tensor transport between two CPU Basic Spaces](docs/stage-transport.md), passed locally and on two live Spaces. That page has the runbook and measured stage-to-stage latency.
+
 To continue development with Claude Code, see the [project instructions](CLAUDE.md) and [implementation handoff](docs/developer-handoff.md).
 
 ## Try four processes locally

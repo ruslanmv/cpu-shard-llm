@@ -1,0 +1,365 @@
+{
+  "label": "hf-spaces-cpu-basic-relay",
+  "url": "https://ruslanmv-cpu-shard-stage-a.hf.space",
+  "mode": "relay",
+  "started": "2026-12-05T18:21:41+00:00",
+  "client": {
+    "host": "vm",
+    "python": "3.13.18",
+    "proxy": true
+  },
+  "stage_info": {
+    "name": "ruslanmv/cpu-shard-stage-a",
+    "instance": "d6a8ee8c836846aa",
+    "cpu": {
+      "logical": 16,
+      "usable": 16,
+      "cgroup_quota": 2.0,
+      "model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "isa": [
+        "avx",
+        "avx2",
+        "avx512_vnni",
+        "avx512f",
+        "f16c",
+        "fma"
+      ]
+    },
+    "memory": {
+      "MemTotal": 132918308864,
+      "MemAvailable": 13494423552,
+      "cgroup_limit": 16000000000
+    },
+    "platform": {
+      "machine": "x86_64",
+      "python": "3.12.16",
+      "kernel": "6.12.115-140.210.amzn2023.x86_64"
+    },
+    "space": {
+      "SPACE_ID": "ruslanmv/cpu-shard-stage-a",
+      "SPACE_HOST": "ruslanmv-cpu-shard-stage-a.hf.space",
+      "CPU_CORES": "2",
+      "MEMORY": "16.0G",
+      "HF_SPACE_GPU_COUNT": "0"
+    },
+    "gpu_visible": false,
+    "limits": {
+      "max_body": 67108864,
+      "read_timeout": 10.0,
+      "next_timeout": 10.0
+    },
+    "test_hooks": true,
+    "next": "ruslanmv-cpu-shard-stage-b.hf.space"
+  },
+  "round_trips": [
+    {
+      "payload_bytes": 8192,
+      "frame_bytes": 8383,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 45.554,
+        "p50": 49.975,
+        "p95": 152.662,
+        "max": 156.099
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 4.736,
+        "p50": 6.707,
+        "p95": 64.623,
+        "max": 67.445
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 4.843,
+        "p50": 6.821,
+        "p95": 108.227,
+        "max": 110.567
+      },
+      "client_MBps": 0.32,
+      "stage_to_stage_MBps": 2.38
+    },
+    {
+      "payload_bytes": 65536,
+      "frame_bytes": 65728,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 52.259,
+        "p50": 55.963,
+        "p95": 84.924,
+        "max": 97.6
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 4.956,
+        "p50": 7.121,
+        "p95": 8.843,
+        "max": 11.282
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 5.172,
+        "p50": 7.367,
+        "p95": 9.086,
+        "max": 11.505
+      },
+      "client_MBps": 2.24,
+      "stage_to_stage_MBps": 17.6
+    },
+    {
+      "payload_bytes": 524288,
+      "frame_bytes": 524482,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 63.421,
+        "p50": 67.805,
+        "p95": 76.734,
+        "max": 95.492
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 10.223,
+        "p50": 14.168,
+        "p95": 19.635,
+        "max": 19.993
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 11.209,
+        "p50": 15.535,
+        "p95": 20.544,
+        "max": 20.981
+      },
+      "client_MBps": 14.75,
+      "stage_to_stage_MBps": 70.61
+    },
+    {
+      "payload_bytes": 4194304,
+      "frame_bytes": 4194500,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 193.971,
+        "p50": 207.951,
+        "p95": 273.288,
+        "max": 273.288
+      },
+      "stage_to_stage_ms": {
+        "n": 10,
+        "min": 46.852,
+        "p50": 67.606,
+        "p95": 87.874,
+        "max": 87.874
+      },
+      "server_ms": {
+        "n": 10,
+        "min": 59.051,
+        "p50": 75.754,
+        "p95": 139.133,
+        "max": 139.133
+      },
+      "client_MBps": 38.47,
+      "stage_to_stage_MBps": 118.34
+    },
+    {
+      "payload_bytes": 16777216,
+      "frame_bytes": 16777414,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 662.051,
+        "p50": 759.796,
+        "p95": 873.634,
+        "max": 873.634
+      },
+      "stage_to_stage_ms": {
+        "n": 10,
+        "min": 195.865,
+        "p50": 256.905,
+        "p95": 304.08,
+        "max": 304.08
+      },
+      "server_ms": {
+        "n": 10,
+        "min": 224.848,
+        "p50": 329.66,
+        "p95": 392.439,
+        "max": 392.439
+      },
+      "client_MBps": 42.12,
+      "stage_to_stage_MBps": 124.56
+    }
+  ],
+  "auth": {
+    "unsigned": 401,
+    "wrong_key": 401,
+    "stale_timestamp": 401,
+    "signature_for_other_path": 401,
+    "info_unsigned": 401,
+    "tampered_body": 400
+  },
+  "timeouts": {
+    "partial_body": {
+      "status": 408,
+      "seconds": 10.07,
+      "read_timeout": 10.0
+    },
+    "client_timeout": {
+      "outcome": "timeout",
+      "seconds": 2.14,
+      "timeout": 2.0
+    },
+    "relay_upstream_timeout": {
+      "status": 504,
+      "seconds": 10.46,
+      "next_timeout": 10.0
+    }
+  },
+  "size_limits": {
+    "accepted": [
+      1048772,
+      8388805,
+      33554630,
+      62914758
+    ],
+    "rejected": [],
+    "over_limit": {
+      "frame_bytes": 67109453,
+      "max_body": 67108864,
+      "status": "closed: ConnectionResetError",
+      "response_delivered": false
+    }
+  },
+  "reconnects": 0,
+  "checks": [
+    {
+      "name": "health",
+      "passed": true,
+      "ms": 39.369
+    },
+    {
+      "name": "ruslanmv/cpu-shard-stage-a",
+      "passed": true,
+      "cpu": {
+        "logical": 16,
+        "usable": 16,
+        "cgroup_quota": 2.0,
+        "model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+        "isa": [
+          "avx",
+          "avx2",
+          "avx512_vnni",
+          "avx512f",
+          "f16c",
+          "fma"
+        ]
+      },
+      "gpu_visible": false
+    },
+    {
+      "name": "round_trip_8192B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 49.975,
+      "stage_to_stage_p50_ms": 6.707
+    },
+    {
+      "name": "round_trip_65536B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 55.963,
+      "stage_to_stage_p50_ms": 7.121
+    },
+    {
+      "name": "round_trip_524288B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 67.805,
+      "stage_to_stage_p50_ms": 14.168
+    },
+    {
+      "name": "round_trip_4194304B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 207.951,
+      "stage_to_stage_p50_ms": 67.606
+    },
+    {
+      "name": "round_trip_16777216B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 759.796,
+      "stage_to_stage_p50_ms": 256.905
+    },
+    {
+      "name": "rejects_bad_credentials",
+      "passed": true,
+      "statuses": {
+        "unsigned": 401,
+        "wrong_key": 401,
+        "stale_timestamp": 401,
+        "signature_for_other_path": 401,
+        "info_unsigned": 401
+      }
+    },
+    {
+      "name": "rejects_tampered_body",
+      "passed": true,
+      "status": 400
+    },
+    {
+      "name": "stage_times_out_partial_body",
+      "passed": true,
+      "status": 408,
+      "seconds": 10.07,
+      "read_timeout": 10.0
+    },
+    {
+      "name": "client_times_out_slow_stage",
+      "passed": true,
+      "outcome": "timeout",
+      "seconds": 2.14,
+      "timeout": 2.0
+    },
+    {
+      "name": "relay_bounds_next_stage_wait",
+      "passed": true,
+      "status": 504,
+      "seconds": 10.46,
+      "next_timeout": 10.0
+    },
+    {
+      "name": "rejects_oversize_body",
+      "passed": true,
+      "frame_bytes": 67109453,
+      "max_body": 67108864,
+      "status": "closed: ConnectionResetError",
+      "response_delivered": false
+    },
+    {
+      "name": "accepts_payload_sweep",
+      "passed": true,
+      "largest": 62914758,
+      "rejected": []
+    }
+  ],
+  "passed": true
+}

@@ -1,0 +1,365 @@
+{
+  "label": "local-docker-relay",
+  "url": "https://localhost:7861",
+  "mode": "relay",
+  "started": "2026-12-05T18:23:34+00:00",
+  "client": {
+    "host": "vm",
+    "python": "3.13.18",
+    "proxy": false
+  },
+  "stage_info": {
+    "name": "stage-a",
+    "instance": "c079f52bc07b41a4",
+    "cpu": {
+      "logical": 4,
+      "usable": 4,
+      "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+      "isa": [
+        "amx_bf16",
+        "amx_int8",
+        "avx",
+        "avx2",
+        "avx512_bf16",
+        "avx512_vnni",
+        "avx512f",
+        "avx_vnni",
+        "f16c",
+        "fma"
+      ]
+    },
+    "memory": {
+      "MemTotal": 16868786176,
+      "MemAvailable": 16230313984,
+      "cgroup_limit": 17179869184
+    },
+    "platform": {
+      "machine": "x86_64",
+      "python": "3.12.16",
+      "kernel": "6.18.44-fc-v1252"
+    },
+    "space": {},
+    "gpu_visible": false,
+    "limits": {
+      "max_body": 67108864,
+      "read_timeout": 10.0,
+      "next_timeout": 10.0
+    },
+    "test_hooks": true,
+    "next": "stage-b:7860"
+  },
+  "round_trips": [
+    {
+      "payload_bytes": 8192,
+      "frame_bytes": 8383,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 1.034,
+        "p50": 1.285,
+        "p95": 1.497,
+        "max": 1.511
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 0.48,
+        "p50": 0.63,
+        "p95": 0.709,
+        "max": 0.756
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 0.518,
+        "p50": 0.669,
+        "p95": 0.751,
+        "max": 0.806
+      },
+      "client_MBps": 12.44,
+      "stage_to_stage_MBps": 25.38
+    },
+    {
+      "payload_bytes": 65536,
+      "frame_bytes": 65728,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 1.529,
+        "p50": 1.794,
+        "p95": 2.271,
+        "max": 2.301
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 0.706,
+        "p50": 0.915,
+        "p95": 1.261,
+        "max": 1.281
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 0.829,
+        "p50": 1.024,
+        "p95": 1.385,
+        "max": 1.399
+      },
+      "client_MBps": 69.89,
+      "stage_to_stage_MBps": 137.09
+    },
+    {
+      "payload_bytes": 524288,
+      "frame_bytes": 524482,
+      "requests": 30,
+      "correct": 30,
+      "errors": [],
+      "client_ms": {
+        "n": 30,
+        "min": 4.696,
+        "p50": 5.071,
+        "p95": 5.665,
+        "max": 6.256
+      },
+      "stage_to_stage_ms": {
+        "n": 30,
+        "min": 2.515,
+        "p50": 2.764,
+        "p95": 3.323,
+        "max": 3.87
+      },
+      "server_ms": {
+        "n": 30,
+        "min": 3.187,
+        "p50": 3.385,
+        "p95": 4.015,
+        "max": 4.48
+      },
+      "client_MBps": 197.28,
+      "stage_to_stage_MBps": 361.99
+    },
+    {
+      "payload_bytes": 4194304,
+      "frame_bytes": 4194500,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 38.104,
+        "p50": 42.021,
+        "p95": 46.264,
+        "max": 46.264
+      },
+      "stage_to_stage_ms": {
+        "n": 10,
+        "min": 22.445,
+        "p50": 24.733,
+        "p95": 27.773,
+        "max": 27.773
+      },
+      "server_ms": {
+        "n": 10,
+        "min": 27.05,
+        "p50": 30.028,
+        "p95": 32.807,
+        "max": 32.807
+      },
+      "client_MBps": 190.39,
+      "stage_to_stage_MBps": 323.46
+    },
+    {
+      "payload_bytes": 16777216,
+      "frame_bytes": 16777414,
+      "requests": 10,
+      "correct": 10,
+      "errors": [],
+      "client_ms": {
+        "n": 10,
+        "min": 162.626,
+        "p50": 175.211,
+        "p95": 192.635,
+        "max": 192.635
+      },
+      "stage_to_stage_ms": {
+        "n": 10,
+        "min": 95.926,
+        "p50": 99.002,
+        "p95": 121.127,
+        "max": 121.127
+      },
+      "server_ms": {
+        "n": 10,
+        "min": 117.137,
+        "p50": 124.002,
+        "p95": 144.177,
+        "max": 144.177
+      },
+      "client_MBps": 182.64,
+      "stage_to_stage_MBps": 323.23
+    }
+  ],
+  "auth": {
+    "unsigned": 401,
+    "wrong_key": 401,
+    "stale_timestamp": 401,
+    "signature_for_other_path": 401,
+    "info_unsigned": 401,
+    "tampered_body": 400
+  },
+  "timeouts": {
+    "partial_body": {
+      "status": 408,
+      "seconds": 10.01,
+      "read_timeout": 10.0
+    },
+    "client_timeout": {
+      "outcome": "timeout",
+      "seconds": 2.01,
+      "timeout": 2.0
+    },
+    "relay_upstream_timeout": {
+      "status": 504,
+      "seconds": 10.02,
+      "next_timeout": 10.0
+    }
+  },
+  "size_limits": {
+    "accepted": [
+      1048772,
+      8388805,
+      33554630,
+      62914758
+    ],
+    "rejected": [],
+    "over_limit": {
+      "frame_bytes": 67109453,
+      "max_body": 67108864,
+      "status": 413,
+      "response_delivered": true
+    }
+  },
+  "reconnects": 0,
+  "checks": [
+    {
+      "name": "health",
+      "passed": true,
+      "ms": 1.282
+    },
+    {
+      "name": "stage-a",
+      "passed": true,
+      "cpu": {
+        "logical": 4,
+        "usable": 4,
+        "model": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+        "isa": [
+          "amx_bf16",
+          "amx_int8",
+          "avx",
+          "avx2",
+          "avx512_bf16",
+          "avx512_vnni",
+          "avx512f",
+          "avx_vnni",
+          "f16c",
+          "fma"
+        ]
+      },
+      "gpu_visible": false
+    },
+    {
+      "name": "round_trip_8192B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 1.285,
+      "stage_to_stage_p50_ms": 0.63
+    },
+    {
+      "name": "round_trip_65536B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 1.794,
+      "stage_to_stage_p50_ms": 0.915
+    },
+    {
+      "name": "round_trip_524288B",
+      "passed": true,
+      "correct": 30,
+      "requests": 30,
+      "p50_ms": 5.071,
+      "stage_to_stage_p50_ms": 2.764
+    },
+    {
+      "name": "round_trip_4194304B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 42.021,
+      "stage_to_stage_p50_ms": 24.733
+    },
+    {
+      "name": "round_trip_16777216B",
+      "passed": true,
+      "correct": 10,
+      "requests": 10,
+      "p50_ms": 175.211,
+      "stage_to_stage_p50_ms": 99.002
+    },
+    {
+      "name": "rejects_bad_credentials",
+      "passed": true,
+      "statuses": {
+        "unsigned": 401,
+        "wrong_key": 401,
+        "stale_timestamp": 401,
+        "signature_for_other_path": 401,
+        "info_unsigned": 401
+      }
+    },
+    {
+      "name": "rejects_tampered_body",
+      "passed": true,
+      "status": 400
+    },
+    {
+      "name": "stage_times_out_partial_body",
+      "passed": true,
+      "status": 408,
+      "seconds": 10.01,
+      "read_timeout": 10.0
+    },
+    {
+      "name": "client_times_out_slow_stage",
+      "passed": true,
+      "outcome": "timeout",
+      "seconds": 2.01,
+      "timeout": 2.0
+    },
+    {
+      "name": "relay_bounds_next_stage_wait",
+      "passed": true,
+      "status": 504,
+      "seconds": 10.02,
+      "next_timeout": 10.0
+    },
+    {
+      "name": "rejects_oversize_body",
+      "passed": true,
+      "frame_bytes": 67109453,
+      "max_body": 67108864,
+      "status": 413,
+      "response_delivered": true
+    },
+    {
+      "name": "accepts_payload_sweep",
+      "passed": true,
+      "largest": 62914758,
+      "rejected": []
+    }
+  ],
+  "passed": true
+}

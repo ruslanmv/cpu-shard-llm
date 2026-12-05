@@ -1,0 +1,147 @@
+"""Persistent HTTPS client for stage endpoints. Standard library only."""
+
+import http.client
+import json
+import ssl
+import time
+import urllib.parse
+import urllib.request
+
+from transport import wire
+
+FRAME_TYPE = "application/x-cpu-shard-tensor"
+
+
+def _delay(delay_ms):
+    return f"?delay_ms={int(delay_ms)}" if delay_ms else ""
+
+
+class StageError(RuntimeError):
+    def __init__(self, status, detail):
+        super().__init__(f"HTTP {status}: {detail}")
+        self.status = status
+        self.detail = detail
+
+
+class StageClient:
+    """One keep-alive connection to one stage. Not thread-safe; use one per thread.
+
+    ``hf_token`` is sent as ``Authorization: Bearer`` for private Spaces, whose
+    ingress requires a Hugging Face token. Stage authentication is separate and
+    uses an HMAC signature with ``key`` on every request.
+    """
+
+    def __init__(self, url, key, timeout=30.0, cafile=None, hf_token=None, use_env_proxy=True):
+        parsed = urllib.parse.urlsplit(url.rstrip("/"))
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"bad stage URL {url!r}")
+        self.scheme = parsed.scheme
+        self.host = parsed.hostname
+        self.port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        self.base_path = parsed.path
+        self.key = key.encode() if isinstance(key, str) else key
+        self.timeout = timeout
+        self.hf_token = hf_token
+        self.context = ssl.create_default_context(cafile=cafile) if self.scheme == "https" else None
+        self.proxy = None
+        if use_env_proxy:
+            proxy = urllib.request.getproxies().get(self.scheme)
+            if proxy and not urllib.request.proxy_bypass(self.host):
+                self.proxy = urllib.parse.urlsplit(proxy)
+        self.connection = None
+        self.reconnects = 0
+
+    def _connect(self):
+        if self.proxy is not None:
+            target = (self.proxy.hostname, self.proxy.port or 80)
+        else:
+            target = (self.host, self.port)
+        if self.scheme == "https":
+            connection = http.client.HTTPSConnection(*target, timeout=self.timeout, context=self.context)
+        else:
+            connection = http.client.HTTPConnection(*target, timeout=self.timeout)
+        if self.proxy is not None:
+            connection.set_tunnel(self.host, self.port)
+        connection.connect()
+        connection.sock.setsockopt(6, 1, 1)  # TCP_NODELAY
+        return connection
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        self.close()
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+    def request(self, method, path, body=b"", content_type=FRAME_TYPE, signed=True, key=None):
+        """Send one request. Return (status, headers, body, elapsed_ms)."""
+        full_path = self.base_path + path
+        headers = {"Content-Length": str(len(body))}
+        if body:
+            headers["Content-Type"] = content_type
+        if signed:
+            headers.update(wire.sign(self.key if key is None else key, method, full_path, body))
+        if self.hf_token:
+            headers["Authorization"] = f"Bearer {self.hf_token}"
+        for attempt in (0, 1):
+            fresh = self.connection is None
+            if fresh:
+                self.connection = self._connect()
+            started = time.perf_counter()
+            try:
+                self.connection.request(method, full_path, body=body, headers=headers)
+                response = self.connection.getresponse()
+                data = response.read()
+            except (ConnectionError, http.client.RemoteDisconnected, http.client.BadStatusLine):
+                # A keep-alive connection closed by the peer between requests.
+                # Every stage endpoint is idempotent, so retry once on a new one.
+                self.close()
+                if fresh or attempt:
+                    raise
+                self.reconnects += 1
+                continue
+            except BaseException:
+                self.close()
+                raise
+            elapsed = (time.perf_counter() - started) * 1000
+            if response.will_close:
+                self.close()
+            return response.status, response.headers, data, elapsed
+        raise AssertionError("unreachable")
+
+    def _expect_frame(self, path, frame):
+        status, headers, data, elapsed = self.request("POST", path, frame)
+        if status != 200:
+            raise StageError(status, data[:500].decode(errors="replace"))
+        header, payload = wire.decode(data)
+        timing = {"client_ms": elapsed}
+        for name, field in (("X-Stage-Instance", "instance"), ("X-Stage-Next-Instance", "next_instance")):
+            if headers.get(name):
+                timing[field] = headers[name]
+        for name, field in (("X-Stage-Server-Ms", "server_ms"), ("X-Stage-Upstream-Ms", "upstream_ms")):
+            if headers.get(name) is not None:
+                timing[field] = float(headers[name])
+        return header, payload, timing
+
+    def echo(self, frame, delay_ms=0):
+        return self._expect_frame("/v1/echo" + _delay(delay_ms), frame)
+
+    def relay(self, frame, delay_ms=0):
+        return self._expect_frame("/v1/relay" + _delay(delay_ms), frame)
+
+    def info(self):
+        status, _, data, _ = self.request("GET", "/v1/info")
+        if status != 200:
+            raise StageError(status, data[:500].decode(errors="replace"))
+        return json.loads(data)
+
+    def health(self):
+        status, _, data, elapsed = self.request("GET", "/healthz", signed=False)
+        return status, json.loads(data or b"{}"), elapsed
