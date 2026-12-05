@@ -1,0 +1,638 @@
+{
+ "label": "qwen3-4b-2507 bf16, 4 Spaces, compute balance 0-10,10-20,20-30,30-36",
+ "endpoint": "https://ruslanmv-cpu-shard-pipe-0.hf.space",
+ "started": "2026-12-05T19:19:41Z",
+ "max_tokens": 32,
+ "pipeline": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "26f806409a1d4c90",
+    "layers": [
+     0,
+     10
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7212093440,
+     "peak_rss": 5944127488,
+     "rss": 3318542336
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 10.5,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   },
+   {
+    "instance": "1f98b8f9e63b42d9",
+    "layers": [
+     10,
+     20
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 10276859904,
+     "peak_rss": 3756187648,
+     "rss": 2427080704
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 19.0,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 1
+   },
+   {
+    "instance": "dca649e09bdd49f5",
+    "layers": [
+     20,
+     30
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 4078583808,
+     "peak_rss": 4034400256,
+     "rss": 2336387072
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 14.9,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 2
+   },
+   {
+    "instance": "2814b4e7b4ba4c65",
+    "layers": [
+     30,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 9581989888,
+     "peak_rss": 3385896960,
+     "rss": 2392051712
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 23.2,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 3
+   }
+  ],
+  "replays": 0
+ },
+ "short": {
+  "reps": 3,
+  "prompt_tokens": 19,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 3973.817,
+  "server_ttft_ms_median": 3839.83,
+  "decode_tok_s_median": 1.257,
+  "prefill_per_stage_ms": {
+   "0": 878.723,
+   "1": 999.88,
+   "2": 1039.222,
+   "3": 740.38
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 148.444,
+    "next_ms": 644.303
+   },
+   "1": {
+    "compute_ms": 162.908,
+    "next_ms": 471.561
+   },
+   "2": {
+    "compute_ms": 156.87,
+    "next_ms": 275.529
+   },
+   "3": {
+    "compute_ms": 233.732,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "long": {
+  "reps": 3,
+  "prompt_tokens": 586,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 76308.042,
+  "server_ttft_ms_median": 76039.95,
+  "decode_tok_s_median": 1.222,
+  "prefill_per_stage_ms": {
+   "0": 2530.221,
+   "1": 2732.921,
+   "2": 2660.097,
+   "3": 2112.91
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 183.115,
+    "next_ms": 633.776
+   },
+   "1": {
+    "compute_ms": 186.803,
+    "next_ms": 441.299
+   },
+   "2": {
+    "compute_ms": 185.06,
+    "next_ms": 228.141
+   },
+   "3": {
+    "compute_ms": 189.158,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "concurrent": [
+  {
+   "concurrency": 1,
+   "requests": 1,
+   "completion_tokens": 32,
+   "wall_s": 26.22,
+   "aggregate_tok_s": 1.22,
+   "per_request_tok_s_median": 1.405
+  },
+  {
+   "concurrency": 2,
+   "requests": 2,
+   "completion_tokens": 64,
+   "wall_s": 26.06,
+   "aggregate_tok_s": 2.456,
+   "per_request_tok_s_median": 1.442
+  },
+  {
+   "concurrency": 4,
+   "requests": 4,
+   "completion_tokens": 128,
+   "wall_s": 29.81,
+   "aggregate_tok_s": 4.294,
+   "per_request_tok_s_median": 1.262
+  }
+ ],
+ "qa": {
+  "items": 24,
+  "correct": 22,
+  "rows": [
+   {
+    "q": "What is 68 + 26? Reply with only the number.",
+    "answer": 94,
+    "text": "94",
+    "correct": true
+   },
+   {
+    "q": "What is 12 - 23? Reply with only the number.",
+    "answer": -11,
+    "text": "-11",
+    "correct": true
+   },
+   {
+    "q": "What is 86 * 16? Reply with only the number.",
+    "answer": 1376,
+    "text": "1376",
+    "correct": true
+   },
+   {
+    "q": "What is 97 + 22? Reply with only the number.",
+    "answer": 119,
+    "text": "119",
+    "correct": true
+   },
+   {
+    "q": "What is 24 - 57? Reply with only the number.",
+    "answer": -33,
+    "text": "-33",
+    "correct": true
+   },
+   {
+    "q": "What is 42 * 14? Reply with only the number.",
+    "answer": 588,
+    "text": "600",
+    "correct": false
+   },
+   {
+    "q": "What is 15 + 14? Reply with only the number.",
+    "answer": 29,
+    "text": "29",
+    "correct": true
+   },
+   {
+    "q": "What is 56 - 94? Reply with only the number.",
+    "answer": -38,
+    "text": "-38",
+    "correct": true
+   },
+   {
+    "q": "What is 91 * 73? Reply with only the number.",
+    "answer": 6643,
+    "text": "6643",
+    "correct": true
+   },
+   {
+    "q": "What is 90 + 71? Reply with only the number.",
+    "answer": 161,
+    "text": "161",
+    "correct": true
+   },
+   {
+    "q": "What is 31 - 23? Reply with only the number.",
+    "answer": 8,
+    "text": "8",
+    "correct": true
+   },
+   {
+    "q": "What is 35 * 26? Reply with only the number.",
+    "answer": 910,
+    "text": "910",
+    "correct": true
+   },
+   {
+    "q": "What is 13 + 76? Reply with only the number.",
+    "answer": 89,
+    "text": "89",
+    "correct": true
+   },
+   {
+    "q": "What is 74 - 43? Reply with only the number.",
+    "answer": 31,
+    "text": "31",
+    "correct": true
+   },
+   {
+    "q": "What is 20 * 97? Reply with only the number.",
+    "answer": 1940,
+    "text": "1940",
+    "correct": true
+   },
+   {
+    "q": "What is 81 + 71? Reply with only the number.",
+    "answer": 152,
+    "text": "152",
+    "correct": true
+   },
+   {
+    "q": "What is 20 - 88? Reply with only the number.",
+    "answer": -68,
+    "text": "-68",
+    "correct": true
+   },
+   {
+    "q": "What is 98 * 23? Reply with only the number.",
+    "answer": 2254,
+    "text": "2254",
+    "correct": true
+   },
+   {
+    "q": "What is 77 + 86? Reply with only the number.",
+    "answer": 163,
+    "text": "163",
+    "correct": true
+   },
+   {
+    "q": "What is 17 - 46? Reply with only the number.",
+    "answer": -29,
+    "text": "-29",
+    "correct": true
+   },
+   {
+    "q": "What is 83 * 20? Reply with only the number.",
+    "answer": 1660,
+    "text": "1660",
+    "correct": true
+   },
+   {
+    "q": "What is 94 + 50? Reply with only the number.",
+    "answer": 144,
+    "text": "144",
+    "correct": true
+   },
+   {
+    "q": "What is 73 - 57? Reply with only the number.",
+    "answer": 16,
+    "text": "16",
+    "correct": true
+   },
+   {
+    "q": "What is 46 * 43? Reply with only the number.",
+    "answer": 1978,
+    "text": "2002",
+    "correct": false
+   }
+  ]
+ },
+ "greedy": {
+  "physics": [
+   785,
+   12884,
+   7952,
+   6303,
+   1576,
+   34615,
+   304,
+   279,
+   9237,
+   594,
+   16566,
+   44477,
+   23327,
+   6303,
+   92859,
+   315,
+   39020,
+   803,
+   1091,
+   5021,
+   92859,
+   11,
+   1075,
+   2518,
+   476,
+   13753,
+   13,
+   1096,
+   71816,
+   11,
+   3881,
+   438
+  ],
+  "arithmetic": [
+   19,
+   15,
+   16
+  ],
+  "code": [
+   39814,
+   0,
+   5692,
+   594,
+   264,
+   13027,
+   729,
+   429,
+   4675,
+   279,
+   3070,
+   77,
+   7563,
+   79683,
+   1372,
+   334,
+   1667,
+   458,
+   3070,
+   2015,
+   1388,
+   5486,
+   334,
+   1447,
+   73594,
+   12669,
+   198,
+   750,
+   75698,
+   1445,
+   982,
+   262
+  ],
+  "json": [
+   4913,
+   8926,
+   788,
+   330,
+   52854,
+   16032,
+   497,
+   330,
+   11141,
+   788,
+   330,
+   48752,
+   9207
+  ],
+  "summary": [
+   12,
+   3070,
+   34112,
+   95549,
+   95518,
+   576,
+   7015,
+   76562,
+   705,
+   3015,
+   504,
+   35517,
+   11,
+   43136,
+   11,
+   323,
+   53180,
+   11,
+   13054,
+   432,
+   1119,
+   3015,
+   37652,
+   429,
+   37168,
+   1119,
+   279,
+   12884,
+   13,
+   2303,
+   12,
+   3070
+  ],
+  "translate": [
+   8747,
+   43515,
+   8767,
+   4458,
+   591,
+   5908,
+   48506,
+   3784,
+   834,
+   1704,
+   75045,
+   3845,
+   5517,
+   258,
+   13
+  ],
+  "reasoning": [
+   1249,
+   1477,
+   1246,
+   1293,
+   279,
+   8411,
+   4990,
+   11,
+   32256,
+   279,
+   24915,
+   882,
+   504,
+   279,
+   18647,
+   882,
+   382,
+   48941,
+   552,
+   25,
+   220,
+   16,
+   19,
+   25,
+   16,
+   15,
+   2303,
+   8838,
+   3936,
+   25,
+   220,
+   16
+  ],
+  "list": [
+   20,
+   18,
+   11,
+   220,
+   20,
+   24,
+   11,
+   220,
+   21,
+   16,
+   11,
+   220,
+   21,
+   22,
+   11,
+   220,
+   22,
+   16
+  ]
+ },
+ "pipeline_after": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "26f806409a1d4c90",
+    "layers": [
+     0,
+     10
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7762784256,
+     "peak_rss": 5944127488,
+     "rss": 3802423296
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 10.5,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   },
+   {
+    "instance": "1f98b8f9e63b42d9",
+    "layers": [
+     10,
+     20
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 10617577472,
+     "peak_rss": 3756187648,
+     "rss": 2985148416
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 19.0,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 1
+   },
+   {
+    "instance": "dca649e09bdd49f5",
+    "layers": [
+     20,
+     30
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 4439261184,
+     "peak_rss": 4034400256,
+     "rss": 2804273152
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 14.9,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 2
+   },
+   {
+    "instance": "2814b4e7b4ba4c65",
+    "layers": [
+     30,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 9581989888,
+     "peak_rss": 3385896960,
+     "rss": 2882764800
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-10,10-20,20-30,30-36",
+    "settings": {
+     "dtype": "bf16",
+     "load_s": 23.2,
+     "quant": null,
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 3
+   }
+  ],
+  "replays": 0
+ },
+ "finished": "2026-12-05T19:33:15Z"
+}

@@ -83,6 +83,7 @@ class Client:
             with urllib.request.urlopen(self._request("/v1/chat/completions", body), timeout=self.timeout) as r:
                 result = json.load(r)
             result["client_s"] = time.perf_counter() - started
+            result.setdefault("cpu_shard", from_timings(result))
             return result
         body.update(stream=True, stream_options={"include_usage": True})
         started, first, text, final = time.perf_counter(), None, "", {}
@@ -103,7 +104,7 @@ class Client:
                         first = first or time.perf_counter()
                         text += piece
                 if chunk.get("usage"):
-                    final = {"usage": chunk["usage"], "cpu_shard": chunk.get("cpu_shard", {})}
+                    final = {"usage": chunk["usage"], "cpu_shard": chunk.get("cpu_shard") or from_timings(chunk)}
         done = time.perf_counter()
         return {"text": text, "client_ttft_ms": ((first or done) - started) * 1000, "client_s": done - started,
                 **final}
@@ -111,6 +112,20 @@ class Client:
 
 def median(values):
     return round(statistics.median(values), 3) if values else None
+
+
+def from_timings(body):
+    """Map llama-server's `timings` to the fields this benchmark reads."""
+    t = body.get("timings") or {}
+    if not t:
+        return {}
+    return {"ttft_ms": t.get("prompt_ms"), "decode_tok_s": t.get("predicted_per_second"),
+            "prefill_tok_s": t.get("prompt_per_second"), "source": "llama-server timings"}
+
+
+def decode_rate(stats):
+    """Tokens/s after the first token. Speculative rounds emit several tokens per step."""
+    return (stats.get("speculative") or {}).get("decode_tok_s") or stats.get("decode_tok_s")
 
 
 def speed(client, messages, max_tokens, reps):
@@ -125,7 +140,8 @@ def speed(client, messages, max_tokens, reps):
             "completion_tokens": [r["usage"]["completion_tokens"] for r in rows],
             "client_ttft_ms_median": median([r["client_ttft_ms"] for r in rows]),
             "server_ttft_ms_median": median([s["ttft_ms"] for s in stats]),
-            "decode_tok_s_median": median([s["decode_tok_s"] for s in stats if s.get("decode_tok_s")]),
+            "decode_tok_s_median": median([decode_rate(s) for s in stats if decode_rate(s)]),
+            "speculative": [s["speculative"] for s in stats if s.get("speculative")] or None,
             "prefill_per_stage_ms": stats[0].get("prefill_per_stage_ms"),
             "decode_per_stage_ms_median": {st: {k: median(v) for k, v in e.items()} for st, e in per_stage.items()}}
 
@@ -138,7 +154,7 @@ def concurrency(client, level, max_tokens):
     tokens = sum(r["usage"]["completion_tokens"] for r in results)
     return {"concurrency": level, "requests": level, "completion_tokens": tokens, "wall_s": round(wall, 2),
             "aggregate_tok_s": round(tokens / wall, 3),
-            "per_request_tok_s_median": median([r["cpu_shard"].get("decode_tok_s") or 0 for r in results])}
+            "per_request_tok_s_median": median([decode_rate(r["cpu_shard"]) or 0 for r in results])}
 
 
 def main(argv=None):
@@ -191,7 +207,11 @@ def main(argv=None):
         report["greedy"] = {}
         for prompt in PROMPTS:
             result = client.chat(prompt["messages"], args.greedy_tokens)
-            report["greedy"][prompt["id"]] = result["cpu_shard"]["completion_token_ids"]
+            ids = result["cpu_shard"].get("completion_token_ids")
+            if ids is None:  # llama-server: keep text; token IDs are not returned
+                report["greedy"][prompt["id"] + ":text"] = result["choices"][0]["message"]["content"]
+            else:
+                report["greedy"][prompt["id"]] = ids
         save()
     report["pipeline_after"] = client.get("/v1/pipeline")
     report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

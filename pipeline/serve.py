@@ -309,13 +309,28 @@ def tokenizer_dir(directory, env):
     raise FileNotFoundError("tokenizer files not found; set STAGE_TOKENIZER")
 
 
+def run_llamacpp(env, host, port):
+    """Single-node llama.cpp reference: one GGUF file from a pinned Hub revision."""
+    from huggingface_hub import hf_hub_download
+    model = hf_hub_download(env["LLAMACPP_REPO"], env["LLAMACPP_FILE"], revision=env["LLAMACPP_REVISION"])
+    threads = env.get("STAGE_THREADS") or env.get("CPU_CORES") or "2"
+    command = [os.path.join(env.get("LLAMACPP_BIN", "/opt/llama"), "llama-server"), "-m", model,
+               "--host", host, "--port", str(port), "-t", threads, "-tb", threads,
+               "-c", env.get("LLAMACPP_CONTEXT", "4096"), "--alias", env.get("CPU_MESH_MODEL_ALIAS", "cpu-mesh"),
+               "--api-key", env["CPU_MESH_API_KEY"], "--no-webui", "-np", env.get("LLAMACPP_PARALLEL", "4")]
+    LOG.info("llama.cpp reference: %s", " ".join(c if c != env["CPU_MESH_API_KEY"] else "***" for c in command))
+    os.execv(command[0], command)
+
+
 def main(argv=None, env=os.environ):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("role", choices=("stage", "coordinator"))
+    parser.add_argument("role", choices=("stage", "coordinator", "llamacpp"))
     parser.add_argument("--host", default=env.get("STAGE_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(env.get("PORT", 7860)))
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.role == "llamacpp":
+        return run_llamacpp(env, args.host, args.port)
     runtime, directory = build_runtime(env)
     if args.role == "stage":
         if runtime.first:

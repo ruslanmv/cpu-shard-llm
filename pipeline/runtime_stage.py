@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import torch
@@ -13,6 +14,17 @@ DTYPES = {"f32": torch.float32, "bf16": torch.bfloat16, "f16": torch.float16}
 
 
 QUANTS = ("int8-tensor", "int8-channel", "int8-channel-head16")
+
+
+def prefill_mode(stage, dtype, mode="auto"):
+    """For bf16 stages, run multi-row matmuls in fp32 unless the CPU has native bf16.
+
+    mode: "auto" (default), "f32" (always upcast), or "bf16" (never).
+    """
+    from pipeline import quant as weight_only
+    if dtype != "bf16" or mode == "bf16" or (mode == "auto" and weight_only.native_bf16()):
+        return stage
+    return weight_only.upcast_prefill(stage)
 
 
 def quantize(stage, quant):
@@ -63,7 +75,8 @@ def load_stage(directory, dtype="f32", quant=None, verify=True):
     stage.rotary = Rotary(config.head_dim, config.rope_theta)  # built on meta above
     stage.eval()
     stage.compute_dtype = DTYPES[dtype]
-    return quantize(stage, quant), manifest
+    return quantize(prefill_mode(stage, dtype, os.environ.get("STAGE_PREFILL", "auto")) if not quant else stage,
+                    quant), manifest
 
 
 def load_from_dir(source, ranges, index, dtype="f32", quant=None):
@@ -113,14 +126,20 @@ def _load_slice(fetch, repo, revision, ranges, index, dtype, quant):
             for local, name in items:
                 tensor = handle.get_tensor(name)
                 # Copy into process memory: a memory-mapped weight can be evicted and re-read.
-                state[local] = tensor.clone() if tensor.dtype == DTYPES[dtype] else tensor.to(DTYPES[dtype])
+                # With quantization, keep the source dtype until each matrix is quantized,
+                # so peak memory stays near the stage's final size.
+                target = tensor.dtype if quant else DTYPES[dtype]
+                state[local] = tensor.clone() if tensor.dtype == target else tensor.to(target)
     with torch.device("meta"):
         stage = Stage(config, start, end)
     stage.load_state_dict(state, assign=True, strict=True)
     stage.rotary = Rotary(config.head_dim, config.rope_theta)
     stage.eval()
     stage.compute_dtype = DTYPES[dtype]
-    stage = quantize(stage, quant)
+    if quant:
+        stage = quantize(stage, quant).to(DTYPES[dtype])  # norms and embeddings; packed ints are untouched
+    else:
+        stage = prefill_mode(stage, dtype, os.environ.get("STAGE_PREFILL", "auto"))
     manifest = {"format": 1, "model": repo, "revision": f"{revision}:{ranges}", "stage": index,
                 "stages": len(layout), "start": start, "end": end, "layers": config.layers,
                 "files": sorted(by_file), "config": raw}

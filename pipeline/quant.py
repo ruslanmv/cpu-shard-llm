@@ -101,3 +101,42 @@ def apply(stage, mode):
             if factory is not None:
                 setattr(parent, child_name, factory(child))
     return stage
+
+
+class Bf16StoredLinear(nn.Module):
+    """bf16 weights; single rows use the bf16 kernel, larger batches run in fp32.
+
+    CPUs without AVX-512 BF16 or AMX (such as the Spaces CPU Basic hosts) run
+    large bf16 GEMMs several times slower than fp32 GEMMs, while bf16 GEMV for
+    decode is still about twice as fast as fp32 because it is bandwidth-bound.
+    """
+
+    def __init__(self, linear):
+        super().__init__()
+        self.weight = nn.Parameter(linear.weight.detach().to(torch.bfloat16), requires_grad=False)
+        self.bias = None if linear.bias is None else nn.Parameter(linear.bias.detach().to(torch.bfloat16),
+                                                                  requires_grad=False)
+
+    def forward(self, x):
+        rows = x.numel() // x.shape[-1]
+        if rows <= SMALL_BATCH:
+            return torch.nn.functional.linear(x, self.weight, self.bias)
+        bias = None if self.bias is None else self.bias.float()
+        return torch.nn.functional.linear(x.float(), self.weight.float(), bias).to(x.dtype)
+
+
+def native_bf16():
+    """True if this CPU has AVX-512 BF16 or AMX."""
+    try:
+        flags = open("/proc/cpuinfo").read()
+    except OSError:
+        return False
+    return " avx512_bf16" in flags or " amx_bf16" in flags
+
+
+def upcast_prefill(stage):
+    for parent_name, parent in list(stage.named_modules()):
+        for child_name, child in list(parent.named_children()):
+            if isinstance(child, nn.Linear):
+                setattr(parent, child_name, Bf16StoredLinear(child))
+    return stage

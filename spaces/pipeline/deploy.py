@@ -31,7 +31,7 @@ def host(repo_id):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("up", "configure", "pause", "restart"))
+    parser.add_argument("action", choices=("up", "configure", "llamacpp", "pause", "restart"))
     parser.add_argument("--owner", required=True)
     parser.add_argument("--prefix", default="cpu-shard-pipe")
     parser.add_argument("--spaces", type=int, default=4)
@@ -47,6 +47,9 @@ def main(argv=None):
     parser.add_argument("--draft-dtype", default="bf16")
     parser.add_argument("--draft-quant", default="")
     parser.add_argument("--spec-k", default="4")
+    parser.add_argument("--gguf-repo", default="")
+    parser.add_argument("--gguf-file", default="")
+    parser.add_argument("--gguf-revision", default="")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     repos = [f"{args.owner}/{args.prefix}-{i}" for i in range(args.spaces)]
@@ -68,6 +71,12 @@ def main(argv=None):
                                   "STAGE_SPEC_K": args.spec_k})
             plan.append(("variables", repo, variables))
         plan += [("pause", repo, None) for repo in repos[count:]]
+    elif args.action == "llamacpp":
+        # Single-node GGUF reference on the first Space; the others are paused.
+        plan = [("variables", repos[0], {"STAGE_ROLE": "llamacpp", "LLAMACPP_REPO": args.gguf_repo,
+                                         "LLAMACPP_FILE": args.gguf_file, "LLAMACPP_REVISION": args.gguf_revision,
+                                         "STAGE_THREADS": args.threads, "CPU_MESH_MODEL_ALIAS": "cpu-mesh"})]
+        plan += [("pause", repo, None) for repo in repos[1:]]
     else:
         plan = [(args.action, repo, None) for repo in repos]
     for action, repo, detail in plan:
