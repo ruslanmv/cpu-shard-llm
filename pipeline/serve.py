@@ -283,7 +283,13 @@ def summarize(steps, started, first_token_at, done, prompt_tokens):
             stage: {k: round(v / len(decode), 3) for k, v in entry.items()} for stage, entry in per_stage.items()}
         stats["kv_bytes"] = {t["stage"]: t["kv_bytes"] for t in decode[-1]["timings"]}
     if steps:
-        stats["prefill_per_stage_ms"] = {t["stage"]: t["compute_ms"] for t in steps[0]["timings"]}
+        # Sum every prefill chunk, not only the last one.
+        prefill = {}
+        for timings in steps[0].get("prefill_chunks") or [steps[0]["timings"]]:
+            for t in timings:
+                prefill[t["stage"]] = round(prefill.get(t["stage"], 0.0) + t["compute_ms"], 3)
+        stats["prefill_per_stage_ms"] = prefill
+        stats["prefill_chunks"] = len(steps[0].get("prefill_chunks") or [1])
         stats["prompt_tokens"] = prompt_tokens
     return stats
 

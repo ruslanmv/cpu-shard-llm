@@ -228,11 +228,14 @@ class Coordinator:
         return result
 
     def _prefill(self, session, tokens, options):
-        result, position = None, 0
+        result, position, chunks = None, 0, []
         for start in range(0, len(tokens), self.prefill_chunk):
             chunk = tokens[start:start + self.prefill_chunk]
             result = self._call(session, position, chunk, options)
+            chunks.append(result.get("timings", []))
             position += len(chunk)
+        if result is not None:
+            result["prefill_chunks"] = chunks
         return result
 
     def generate(self, prompt, max_tokens, options=None, stop=(), on_step=None):

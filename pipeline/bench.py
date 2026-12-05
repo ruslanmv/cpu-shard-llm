@@ -87,7 +87,7 @@ class Client:
             result.setdefault("cpu_shard", from_timings(result))
             return result
         body.update(stream=True, stream_options={"include_usage": True})
-        started, first, text, final = time.perf_counter(), None, "", {}
+        started, first, text, final, done = time.perf_counter(), None, "", {}, False
         with urllib.request.urlopen(self._request("/v1/chat/completions", body), timeout=self.timeout) as r:
             for raw in r:
                 line = raw.decode().strip()
@@ -95,6 +95,7 @@ class Client:
                     continue
                 data = line[6:]
                 if data == "[DONE]":
+                    done = True
                     break
                 chunk = json.loads(data)
                 if "error" in chunk:
@@ -106,8 +107,10 @@ class Client:
                         text += piece
                 if chunk.get("usage"):
                     final = {"usage": chunk["usage"], "cpu_shard": chunk.get("cpu_shard") or from_timings(chunk)}
-        done = time.perf_counter()
-        return {"text": text, "client_ttft_ms": ((first or done) - started) * 1000, "client_s": done - started,
+        if not done or not final:
+            raise RuntimeError("stream ended without usage and [DONE]")
+        ended = time.perf_counter()
+        return {"text": text, "client_ttft_ms": ((first or ended) - started) * 1000, "client_s": ended - started,
                 **final}
 
 
@@ -244,4 +247,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
