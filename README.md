@@ -11,6 +11,8 @@ OllaBridge Cloud ── HTTPS /v1 ── coordinator ── private RPC ── w
 
 The software is Apache-2.0. llama.cpp and the model weights retain their own licenses. The container uses the upstream CPU-only llama.cpp binary. GPU hardware and drivers are unnecessary.
 
+The [four-node rollout plan](docs/four-node-rollout.md) covers physical-host validation, benchmark design, worker recovery, and a Hugging Face Jobs pilot.
+
 ## Try four processes locally
 
 Docker Compose starts a coordinator and three remote worker containers. The default 135M model is a quick check that the data path works. Set `CPU_MESH_MODEL` to try another supported GGUF. Only the API is mapped to a host port, on loopback.
