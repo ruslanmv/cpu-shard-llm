@@ -4,9 +4,9 @@ Research snapshot from December 5, 2026.
 
 ## Goal and starting point
 
-Serve one complete Hugging Face model across four physical CPU hosts through the existing OpenAI-compatible API. Use a coordinator with a local CPU worker and three remote CPU workers. Add a separate batch benchmark for workloads with many independent requests. [Repository setup](../README.md#run-on-four-physical-pcs)
+Serve one complete Hugging Face model on four Hugging Face CPU Basic Spaces through the existing OpenAI-compatible API. Compare the candidate inference algorithms against standard single-GPU inference for the same model, using both output quality and measured speed. All inference for the Spaces deployment runs on CPUs. Start with the [CPU Spaces feasibility and algorithm research plan](cpu-spaces-algorithm-research.md).
 
-CPU Shard LLM has loaded SmolLM2 on four CPU worker processes on one machine and passed local OllaBridge Cloud discovery, chat, and streaming checks. Hugging Face Jobs has been exercised in dry-run mode. Acceptance for the next milestone requires the four workers to run on four physical PCs. [Current verification](../README.md#operating-limits), [OllaBridge verifier](../integrations/ollabridge/verify.py)
+CPU Shard LLM has loaded SmolLM2 on four CPU worker processes on one machine and passed local OllaBridge Cloud discovery, chat, and streaming checks. Hugging Face Jobs has been exercised in dry-run mode. Space-to-Space model staging and GPU-reference comparisons remain open. The RPC, physical-PC, and Jobs experiments below provide CPU controls for the Spaces target. [Current verification](../README.md#operating-limits), [OllaBridge verifier](../integrations/ollabridge/verify.py)
 
 Distributed Llama provides a physical reference point. Its maintainer measured **13.04 generated tokens/s** for Qwen3-30B-A3B Q40 on four 8 GB Raspberry Pi 5s over Gigabit Ethernet, using a short input and a 4,096-token context cap. The model contains 30.5B parameters, with 3.3B active per token. The quantized artifact represents the full model. The reported rate belongs to that checkpoint, backend, and hardware. [Four-node test](https://github.com/b4rtaz/distributed-llama/discussions/255), [Original model card](https://huggingface.co/Qwen/Qwen3-30B-A3B-Instruct-2507), [Q40 conversion](https://huggingface.co/b4rtaz/Qwen3-30B-A3B-Q40-Distributed-Llama)
 
@@ -47,9 +47,15 @@ Public model downloads and inference on your own PCs incur no Hugging Face compu
 
 ## Release criteria
 
+- [ ] Four CPU Basic Spaces serve one pinned checkpoint through documented, authenticated HTTPS stage APIs. The end-to-end report verifies CPU execution and per-stage ownership of weights and KV cache. [Spaces feasibility](cpu-spaces-algorithm-research.md#1-verify-space-to-space-execution)
+- [ ] A reproducible benchmark identifies the fastest Spaces configuration that meets the agreed quality floor and reports the gap against the GPU reference. [Algorithm selection criteria](cpu-spaces-algorithm-research.md#3-measure-quality-and-speed-against-a-gpu-reference)
+- [ ] The provider withdraws readiness after a Space stage is lost and restores service through the same OllaBridge alias once the full pipeline is ready.
+
+### CPU reference experiments
+
 - [ ] Four physical CPU hosts serve one pinned checkpoint. The report shows model and KV-cache placement per host and gives a same-model comparison where memory allows it.
 - [ ] The provider rejects a missing worker during startup and withdraws readiness after a worker is lost. A restarted complete cluster serves the same OllaBridge alias.
 - [ ] The benchmark reports single-request latency, batch throughput, memory peaks, and quality scores for the candidates tested.
-- [ ] The Jobs pilot verifies authenticated discovery and streaming, reports actual cost, and confirms cleanup of all four jobs. This criterion applies to cloud deployment claims.
+- [ ] The optional Jobs pilot verifies authenticated discovery and streaming, reports actual cost, and confirms cleanup of all four jobs.
 
-Keep llama.cpp layer splitting over TCP as the initial backend. The December 4 release added Qwen4 support and the December 5 upstream change added native InfiniBand and iWARP setup for compatible hardware. When the four-PC baseline is reproducible, it can serve as the comparison for RDMA, LocalAI model-split orchestration, Mesh LLM layer packages, Prima.cpp, and CPU batch throughput on server-class hardware. [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1), [RDMA change](https://github.com/ggml-org/llama.cpp/pull/28494), [LocalAI](https://localai.io/docs/administration/p2p-model-split/), [Mesh LLM](https://meshllm.cloud/docs/running-models/running-large-models/), [Prima.cpp](https://arxiv.org/abs/2504.08791), [AMD CPU batch benchmarks](https://www.amd.com/en/developer/resources/technical-articles/2026/performance-qualified-fp16-inference-and-expanded-quantization-o.html)
+Use llama.cpp layer splitting over TCP for the private-LAN and Jobs controls. The December 4 release added Qwen4 support and the December 5 upstream change added native InfiniBand and iWARP setup for compatible hardware. When the four-PC baseline is reproducible, it can serve as the comparison for RDMA, LocalAI model-split orchestration, Mesh LLM layer packages, Prima.cpp, and CPU batch throughput on server-class hardware. [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1), [RDMA change](https://github.com/ggml-org/llama.cpp/pull/28494), [LocalAI](https://localai.io/docs/administration/p2p-model-split/), [Mesh LLM](https://meshllm.cloud/docs/running-models/running-large-models/), [Prima.cpp](https://arxiv.org/abs/2504.08791), [AMD CPU batch benchmarks](https://www.amd.com/en/developer/resources/technical-articles/2026/performance-qualified-fp16-inference-and-expanded-quantization-o.html)

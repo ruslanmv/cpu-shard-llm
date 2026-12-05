@@ -11,7 +11,7 @@ OllaBridge Cloud ── HTTPS /v1 ── coordinator ── private RPC ── w
 
 The software is Apache-2.0. llama.cpp and the model weights retain their own licenses. The container uses the upstream CPU-only llama.cpp binary. GPU hardware and drivers are unnecessary.
 
-The [four-node rollout plan](docs/four-node-rollout.md) covers physical-host validation, benchmark design, worker recovery, and a Hugging Face Jobs pilot.
+The [four-node rollout plan](docs/four-node-rollout.md) targets distributed inference on Hugging Face CPU Spaces. Its [algorithm research plan](docs/cpu-spaces-algorithm-research.md) defines the Spaces feasibility test and the performance and quality comparison against GPU inference.
 
 To continue development with Claude Code, see the [project instructions](CLAUDE.md) and [implementation handoff](docs/developer-handoff.md).
 

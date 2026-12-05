@@ -14,7 +14,11 @@ The existing smoke test served SmolLM2 with model weights and KV cache on four C
 | [`deploy/hf_jobs.py`](../deploy/hf_jobs.py) and [`deploy/test_hf_jobs.py`](../deploy/test_hf_jobs.py) | Plan, start, inspect, and stop a private group of CPU Jobs, with mocked lifecycle tests. |
 | [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) | Runs launcher tests, syntax checks, and Compose configuration validation. |
 
-## First change to implement
+## First change for the Spaces target
+
+Build the smallest feasibility fixture in the [CPU Spaces research plan](cpu-spaces-algorithm-research.md). Start with an authenticated binary tensor request between two eligible CPU Basic Spaces. Measure latency and payload limits, then exercise a small checkpoint across four stages. Keep the model revision and inputs fixed so output equality and timing can be compared with the single-instance reference. If platform access blocks the live probe, validate the fixture locally and record the pending Spaces check.
+
+## First change for the RPC reference backend
 
 **Require every configured CPU worker at startup.** In `run_coordinator()` in `runtime/launch.py`, `rpc_nodes()` yields the loopback worker followed by the remote peers. `wait_for_nodes()` verifies that each port accepts a TCP connection before launching `llama-server`. A remote worker can disappear in the interval before native device discovery. The pinned binary can skip an unreachable RPC endpoint, so a successful `--list-devices` exit status alone is insufficient.
 
