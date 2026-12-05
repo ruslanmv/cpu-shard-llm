@@ -21,6 +21,7 @@ from pathlib import Path
 import random
 import re
 import statistics
+import sys
 import time
 import urllib.request
 
@@ -157,6 +158,23 @@ def concurrency(client, level, max_tokens):
             "per_request_tok_s_median": median([decode_rate(r["cpu_shard"]) or 0 for r in results])}
 
 
+def check_settings(pipeline, expect):
+    """Return {stage: {key: actual}} for stages whose settings differ from 'k=v,...'.
+
+    A Space can keep serving its previous configuration if a restart is lost, so a
+    benchmark must confirm what every stage actually loaded.
+    """
+    wanted = dict(item.split("=", 1) for item in filter(None, expect.split(",")))
+    wanted = {k: (None if v in ("", "none") else v) for k, v in wanted.items()}
+    bad = {}
+    for stage in pipeline.get("stages", []):
+        actual = stage.get("settings") or {}
+        diff = {k: actual.get(k) for k, v in wanted.items() if str(actual.get(k)) != str(v)}
+        if diff:
+            bad[stage.get("stage")] = diff
+    return bad
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--endpoint", required=True)
@@ -170,6 +188,8 @@ def main(argv=None):
     parser.add_argument("--skip", default="", help="comma list of short,long,concurrent,qa,greedy")
     parser.add_argument("--no-thinking", action="store_true")
     parser.add_argument("--timeout", type=float, default=1800)
+    parser.add_argument("--expect", default="",
+                        help="stage settings every stage must report, e.g. dtype=f32,quant=int8w,wire=f32")
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     skip = set(filter(None, args.skip.split(",")))
@@ -177,6 +197,10 @@ def main(argv=None):
                     {"enable_thinking": False} if args.no_thinking else {})
     report = {"label": args.label, "endpoint": args.endpoint, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "max_tokens": args.max_tokens, "pipeline": client.get("/v1/pipeline")}
+    mismatched = check_settings(report["pipeline"], args.expect)
+    if mismatched:
+        print("stage settings differ from --expect:", mismatched, file=sys.stderr)
+        return 3
     path = Path(args.output)
 
     def save():

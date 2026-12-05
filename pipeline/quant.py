@@ -11,7 +11,8 @@ import re
 
 import torch
 
-SMALL_BATCH = 8  # rows at or below this use the packed decode kernels
+SMALL_BATCH = 8  # bf16-stored layers: rows at or below this use the bf16 kernel
+INT8_KERNEL_ROWS = 256  # int8 layers: the packed kernel beats dequantize + fp32 GEMM up to here
 from torch import nn
 
 
@@ -30,12 +31,12 @@ class Int8WeightLinear(nn.Module):
     def forward(self, x):
         shape = x.shape
         flat = x.reshape(-1, shape[-1])
-        if flat.shape[0] <= SMALL_BATCH:
-            # Decode: the packed kernel is fast with bf16 inputs on AVX2/AVX-512 CPUs.
+        if flat.shape[0] <= INT8_KERNEL_ROWS:
+            # Decode and short prefill: the packed kernel is fast with bf16 inputs on AVX2/AVX-512 CPUs.
             y = torch._weight_int8pack_mm(flat.to(torch.bfloat16), self.qweight, self.scale.to(torch.bfloat16))
             y = y.to(x.dtype)
         else:
-            # Prefill: the packed kernel does not tile large batches; expand once and use GEMM.
+            # Long prefill: the packed kernel scales linearly with rows; expand once and use GEMM.
             y = torch.nn.functional.linear(flat, self.qweight.to(x.dtype) * self.scale.to(x.dtype)[:, None])
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)

@@ -89,7 +89,7 @@ def main(argv=None):
     files = sorted(root.glob(f"bench-spaces-{args.model}-*.json"))
     print(bench_table(files, args.reference), "\n")
     print(per_stage_table(files), "\n")
-    for quality in sorted(root.glob("quality-*.json")):
+    for quality in sorted(root.glob(f"quality-{args.model}*.json")):
         print(quality_table(quality), "\n")
 
 
