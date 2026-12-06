@@ -28,7 +28,7 @@ import urllib.parse
 import uuid
 
 from transport import wire
-from transport.client import FRAME_TYPE, StageClient
+from transport.client import FRAME_TYPE, StageClient, StageError
 
 LOG = logging.getLogger("stage")
 MIB = 1024 * 1024
@@ -38,7 +38,7 @@ LINGER_SECONDS = 2.0
 class Config:
     def __init__(self, key, name="stage", max_body=64 * MIB, read_timeout=30.0,
                  next_url=None, next_key=None, next_timeout=30.0, next_hf_token=None,
-                 next_cafile=None, clock_skew=wire.DEFAULT_CLOCK_SKEW, test_hooks=False):
+                 next_cafile=None, clock_skew=wire.DEFAULT_CLOCK_SKEW, test_hooks=False, ws_idle_timeout=300.0):
         key = key.encode() if isinstance(key, str) else key
         if len(key) < 32:
             raise ValueError("stage key must be at least 32 bytes")
@@ -53,6 +53,7 @@ class Config:
         self.next_cafile = next_cafile
         self.clock_skew = clock_skew
         self.test_hooks = test_hooks
+        self.ws_idle_timeout = ws_idle_timeout
 
     @classmethod
     def from_env(cls, env=os.environ):
@@ -70,6 +71,7 @@ class Config:
             next_hf_token=env.get("STAGE_NEXT_HF_TOKEN") or None,
             next_cafile=env.get("STAGE_NEXT_CAFILE") or None,
             test_hooks=env.get("STAGE_TEST_HOOKS") == "1",
+            ws_idle_timeout=float(env.get("STAGE_WS_IDLE_TIMEOUT", 300)),
         )
 
 
@@ -277,6 +279,8 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         path = self._path()
         if path == "/healthz":
             return self._send(200, {"status": "ok"})
+        if path in ("/v1/ws/echo", "/v1/ws/relay"):
+            return self._websocket(path)
         if path != "/v1/info":
             return self._error(404, "not found")
         if self._authenticate(0) is None:
@@ -367,6 +371,9 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
             return self._error(502, f"next stage unreachable: {type(error).__name__}")
         except Exception as error:  # StageError and protocol errors
             client.close()
+            if isinstance(error, StageError) and error.status == 429:  # pass the ingress limit through
+                retry = {"Retry-After": str(max(1, math.ceil(error.retry_after)))} if error.retry_after else None
+                return self._send(429, {"error": f"next stage rate-limited: {error.detail}"[:300]}, extra=retry)
             return self._error(502, f"next stage failed: {error}"[:300])
         upstream_ms = (time.perf_counter() - upstream_started) * 1000
         if returned.get("sha256") != header["sha256"]:
@@ -376,6 +383,114 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
             extra["X-Stage-Next-Instance"] = upstream["instance"]
         extra["X-Stage-Server-Ms"] = f"{(time.perf_counter() - started) * 1000:.3f}"
         self._send(200, body, FRAME_TYPE, extra)
+
+
+    # WebSocket ----------------------------------------------------------
+
+    def _websocket(self, path):
+        """One persistent, authenticated binary WebSocket (see transport.ws) for echo or relay."""
+        from transport import ws
+        config = self.server.config
+        nonce = self.headers.get("Sec-WebSocket-Key", "")
+        if (self.headers.get("Upgrade", "").lower() != "websocket" or "upgrade" not in
+                self.headers.get("Connection", "").lower() or self.headers.get("Sec-WebSocket-Version") != "13"
+                or len(nonce) != 24):
+            return self._error(400, "a WebSocket upgrade (version 13) is required", close=True)
+        if self._authenticate(0) is None:
+            return
+        if path == "/v1/ws/relay" and not config.next_url:
+            return self._error(409, "this stage has no STAGE_NEXT_URL", close=True)
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws.accept_key(nonce))
+        self.send_header("X-Stage-Instance", self.server.instance)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        self.connection.settimeout(config.ws_idle_timeout)
+
+        def read_exact(n):
+            data = self.rfile.read(n)
+            if len(data) != n:
+                raise ws.WsClosed(1006, "connection lost")
+            return data
+
+        conn = ws.Connection(read_exact, self.wfile.write, mask=False, max_message=config.max_body + ws.ENVELOPE + 4096)
+        inbound, outbound = ws.Envelope(config.key, nonce, b"c"), ws.Envelope(config.key, nonce, b"s")
+        upstream, messages, upstream_connects = None, 0, 0
+
+        def reply(payload, dtype, shape, **options):
+            conn.send(ws.OP_BINARY, outbound.seal(wire.encode(payload, dtype, shape, options=options)))
+
+        def fail(status, message, retry_after=None):
+            reply(b"", "u8", [0], ws_error=message[:300], ws_status=status, ws_retry_after=retry_after)
+
+        try:
+            while True:
+                kind, message = conn.recv()
+                started = time.perf_counter()
+                if kind != ws.OP_BINARY:
+                    return conn.close(1003, "binary messages only")
+                try:
+                    frame = inbound.open(message)
+                except ws.WsProtocolError:
+                    return conn.close(1008, "message failed authentication")
+                messages += 1
+                try:
+                    header, payload = wire.decode(frame)
+                except wire.FrameError as error:
+                    fail(400, f"bad tensor frame: {error}")
+                    continue
+                if path == "/v1/ws/echo":
+                    reply(payload, header["dtype"], header["shape"],
+                          server_ms=round((time.perf_counter() - started) * 1000, 3))
+                    continue
+                upstream_started = time.perf_counter()
+                for attempt in (0, 1):  # reconnect once if the next stage dropped the connection
+                    try:
+                        if upstream is None:
+                            upstream = ws.WsClient(config.next_url, config.next_key, "/v1/ws/echo",
+                                                   timeout=config.next_timeout, cafile=config.next_cafile,
+                                                   hf_token=config.next_hf_token)
+                            upstream.connect()
+                            upstream_connects += 1
+                        returned, _, timing = upstream.exchange(frame)
+                        error = None
+                        break
+                    except StageError as exc:  # upgrade refused, such as 429 from the ingress
+                        error = exc
+                        upstream.close()
+                        upstream = None
+                        break
+                    except (OSError, ws.WsProtocolError) as exc:
+                        error = exc
+                        if upstream is not None:
+                            upstream.close()
+                        upstream = None
+                if error is not None:
+                    if isinstance(error, StageError):
+                        fail(error.status if error.status == 429 else 502, f"next stage: {error}", error.retry_after)
+                    else:
+                        fail(502, f"next stage unreachable: {type(error).__name__}")
+                    continue
+                if returned.get("sha256") != header["sha256"]:
+                    fail(502, "next stage changed the tensor")
+                    continue
+                reply(payload, header["dtype"], header["shape"],
+                      upstream_ms=round((time.perf_counter() - upstream_started) * 1000, 3),
+                      next_instance=timing.get("instance"), upstream_connects=upstream_connects,
+                      server_ms=round((time.perf_counter() - started) * 1000, 3))
+        except ws.WsClosed:
+            pass
+        except (ws.WsProtocolError, wire.FrameError) as error:
+            LOG.info("websocket closed after %d messages: %s", messages, error)
+            conn.close(1002, "protocol error")
+        except (OSError, TimeoutError):
+            pass
+        finally:
+            if upstream is not None:
+                upstream.close()
 
 
 def tls_context(certfile, keyfile):

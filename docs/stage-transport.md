@@ -91,6 +91,44 @@ python3 spaces/stage-transport/deploy.py pause --owner OWNER --apply
 
 `round_trip_*` runs 30 requests per size, or 10 for 4 MiB and larger, after 3 warm-up requests. Each request carries fresh random bf16 data shaped `[tokens, 4096]`. A request passes only if the returned header and every payload byte match. `stage_to_stage_ms` is A's measured time for its HTTPS call to B, so it excludes the client's own path. It is a **round trip**: B returns the full frame, so the bytes cross the boundary twice.
 
+## Persistent WebSocket between Spaces (model-free fixture)
+
+The HTTPS transport makes one ingress request per hop per token, and the Hugging Face ingress answered Space-to-Space requests with 429 ([capacity attempts](pipeline.md#capacity-qwen3-14b-bf16-on-four-spaces)). The same stage server therefore also speaks a persistent binary WebSocket (`transport/ws.py`, standard library only):
+- **Endpoints.** `GET /v1/ws/echo` returns every message. `GET /v1/ws/relay` forwards every message to the next stage's `/v1/ws/echo` over one long-lived connection that it opens itself.
+  - The relay reconnects once if that connection drops.
+  - It reports a 429 and its `Retry-After` from the next stage inside the reply, without closing the client's connection.
+- **Authentication.** The upgrade request is signed with the stage key, like any HTTPS request; private Spaces also get `Authorization: Bearer`.
+  - Every message is an envelope: an 8-byte sequence number, an HMAC-SHA256 over the connection nonce, the direction, the sequence and the payload, then a wire frame.
+  - A tampered, replayed, reordered or reflected message closes the connection with code 1008.
+- **Limits.** Messages up to `STAGE_MAX_BODY`. An idle connection closes after `STAGE_WS_IDLE_TIMEOUT` (300 s); clients keep it alive with pings.
+- **Local tests** (`TestWebSocket`, and `test_websocket_relay_over_tls`):
+  - echo and relay with identical tensors on one connection;
+  - one ingress request for 20 relayed messages;
+  - a refused bad signature;
+  - tampering and replay;
+  - a 429 with `Retry-After` on the upgrade, directly and through the relay;
+  - an ingress dropping the connection, reconnected by the relay;
+  - the probe comparing both transports and stopping on the 429.
+
+  `transport/fake_ingress.py` passes WebSocket upgrades through and can drop open connections.
+
+**Probe.** `python3 -m transport.ws_probe` sends 10 KiB frames (one bf16 decode token of a 5120-wide model) to stage A at a fixed rate. Over HTTPS it makes one POST per message; over WebSocket it uses one connection. For each transport it records:
+- client and A-to-B latency (p50, p90, p99, max);
+- upgrades;
+- disconnects, with connection lifetime and close code;
+- the first 429 with its `Retry-After`, at which point it stops and does not start the next transport.
+
+It refuses non-loopback URLs without `--live`.
+
+**Live comparison: needs approval and an answer from Hugging Face first.** See the [support question](hf-support-space-to-space-429.md). Proposed budget: two paused CPU Basic Spaces (this fixture, no model), 60 messages per transport at 2 per second, stop on the first 429, then pause both:
+
+```bash
+python3 spaces/stage-transport/deploy.py up --owner OWNER --private --apply   # then set STAGE_NEXT_HF_TOKEN on stage A
+python3 -m transport.ws_probe --url https://OWNER-cpu-shard-stage-a.hf.space --hf-token-env HF_TOKEN \
+  --messages 60 --rate 2 --live --output results/transport/ws-vs-https-spaces.json
+python3 spaces/stage-transport/deploy.py pause --owner OWNER --apply
+```
+
 ## Results
 
 ### What ran where

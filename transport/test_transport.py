@@ -126,6 +126,16 @@ class TestStagesOverHttps(unittest.TestCase):
         self.assertEqual(timing["next_instance"], self.b.instance)
         self.assertNotEqual(self.a.instance, self.b.instance)
 
+    def test_websocket_relay_over_tls(self):
+        from transport.ws import WsClient
+        with WsClient(self.a_url, KEY, "/v1/ws/relay", timeout=5.0, cafile=self.cert, use_env_proxy=False) as client:
+            for _ in range(3):
+                sent = frame(10240)
+                _, payload, timing = client.exchange(sent)
+                self.assertEqual(bytes(payload), bytes(wire.decode(sent)[1]))
+            self.assertEqual(client.connects, 1)
+            self.assertGreater(timing["upstream_ms"], 0)
+
     def test_health_is_public_and_info_is_signed(self):
         status, body, _ = self.client().health()
         self.assertEqual((status, body), (200, {"status": "ok"}))
@@ -268,3 +278,119 @@ class TestStagesOverHttps(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWebSocket(unittest.TestCase):
+    """Persistent binary WebSocket between two stages: A relays to B through a fake ingress."""
+
+    @classmethod
+    def setUpClass(cls):
+        from transport.fake_ingress import Ingress
+        cls.servers = []
+        cls.b = cls.start(Config(KEY, name="b", max_body=MIB, ws_idle_timeout=5.0))
+        cls.ingress = Ingress(("127.0.0.1", 0), f"http://127.0.0.1:{cls.b.server_address[1]}", cooldown=2)
+        threading.Thread(target=cls.ingress.serve_forever, daemon=True).start()
+        cls.servers.append(cls.ingress)
+        cls.b_url = f"http://127.0.0.1:{cls.ingress.server_address[1]}"
+        cls.a = cls.start(Config(KEY, name="a", max_body=MIB, next_url=cls.b_url, next_timeout=2.0,
+                                 ws_idle_timeout=5.0))
+        cls.a_url = f"http://127.0.0.1:{cls.a.server_address[1]}"
+
+    @classmethod
+    def start(cls, config):
+        server = serve(config, "127.0.0.1", 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.servers.append(server)
+        return server
+
+    @classmethod
+    def tearDownClass(cls):
+        for server in cls.servers:
+            server.shutdown()
+            server.server_close()
+
+    def setUp(self):
+        with self.ingress.lock:
+            self.ingress.limited_until, self.ingress.allow = 0.0, None
+
+    def client(self, path="/v1/ws/relay", url=None, key=KEY):
+        from transport.ws import WsClient
+        client = WsClient(url or self.a_url, key, path, timeout=5.0, use_env_proxy=False)
+        self.addCleanup(client.close)
+        return client
+
+    def test_echo_and_relay_keep_one_connection_and_identical_tensors(self):
+        for path in ("/v1/ws/echo", "/v1/ws/relay"):
+            client = self.client(path)
+            for size in (8, 10240, 512 * 1024):
+                sent = frame(size, session="s", position=3)
+                header, payload, timing = client.exchange(sent)
+                self.assertEqual(bytes(payload), bytes(wire.decode(sent)[1]))
+                if path.endswith("relay"):
+                    self.assertGreater(timing["upstream_ms"], 0)
+                    self.assertEqual(header["options"]["upstream_connects"], 1)
+            self.assertEqual(client.connects, 1)
+            self.assertGreater(client.ping(), 0)
+
+    def test_relay_reaches_b_with_one_ingress_request(self):
+        forwarded = self.ingress.forwarded
+        client = self.client()
+        for _ in range(20):
+            client.exchange(frame(10240))
+        self.assertEqual(self.ingress.forwarded - forwarded, 1)  # one upgrade, then the open connection
+
+    def test_bad_signature_is_refused_before_upgrade(self):
+        with self.assertRaises(StageError) as caught:
+            self.client(key=b"x" * 32).exchange(frame())
+        self.assertEqual(caught.exception.status, 401)
+
+    def test_tampered_or_replayed_message_closes_the_connection(self):
+        from transport import ws
+        client = self.client("/v1/ws/echo")
+        client.connect()
+        sealed = client.out.seal(frame())
+        client.conn.send(ws.OP_BINARY, sealed[:-1] + bytes([sealed[-1] ^ 1]))
+        with self.assertRaises(ws.WsClosed) as caught:
+            client.conn.recv()
+        self.assertEqual(caught.exception.code, 1008)
+        client = self.client("/v1/ws/echo")
+        client.exchange(frame())
+        client.conn.send(ws.OP_BINARY, sealed)  # sequence 1 again
+        with self.assertRaises(ws.WsClosed):
+            client.conn.recv()
+
+    def test_429_on_upgrade_reaches_the_client_with_retry_after(self):
+        self.ingress.limit_now(2)
+        with self.assertRaises(StageError) as caught:
+            self.client("/v1/ws/echo", url=self.b_url).exchange(frame())
+        self.assertEqual((caught.exception.status, caught.exception.retry_after), (429, 2.0))
+        # Through A: the relay reports the 429 and Retry-After inside the reply, without closing.
+        client = self.client()
+        with self.assertRaises(StageError) as caught:
+            client.exchange(frame())
+        self.assertEqual(caught.exception.status, 429)
+        self.assertIsNotNone(caught.exception.retry_after)
+
+    def test_dropped_connection_is_reconnected_by_the_relay(self):
+        client = self.client()
+        client.exchange(frame())
+        self.assertGreaterEqual(self.ingress.drop_connections(), 1)
+        header, _, _ = client.exchange(frame())
+        self.assertEqual(header["options"]["upstream_connects"], 2)
+
+    def test_probe_compares_https_and_websocket_and_stops_on_429(self):
+        from transport import ws_probe
+        report = ws_probe.run(self.a_url, KEY, modes=("https", "ws"), messages=10, rate=0, nbytes=10240,
+                              use_env_proxy=False)
+        for mode in ("https", "ws"):
+            self.assertEqual(report["modes"][mode]["completed"], 10, report)
+            self.assertIsNone(report["modes"][mode]["stopped"])
+        self.assertEqual(report["modes"]["ws"]["upgrades"], 1)
+        with self.ingress.lock:
+            self.ingress.allow = self.ingress.forwarded + 3
+        report = ws_probe.run(self.a_url, KEY, modes=("https",), messages=10, rate=0, nbytes=10240,
+                              use_env_proxy=False)
+        stopped = report["modes"]["https"]["stopped"]
+        self.assertEqual(stopped["status"], 429)
+        self.assertEqual(report["modes"]["https"]["completed"], 3)
+        self.assertIsNotNone(stopped["retry_after"])

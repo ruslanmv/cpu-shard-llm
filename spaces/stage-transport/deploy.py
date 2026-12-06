@@ -18,7 +18,7 @@ FILES = {
     "README.md": "spaces/stage-transport/README.md",
     "Dockerfile": "spaces/stage-transport/Dockerfile",
     **{f"transport/{name}": f"transport/{name}"
-       for name in ("__init__.py", "wire.py", "client.py", "server.py", "probe.py")},
+       for name in ("__init__.py", "wire.py", "client.py", "server.py", "probe.py", "ws.py", "ws_probe.py")},
 }
 TEST_SETTINGS = {"STAGE_TEST_HOOKS": "1", "STAGE_READ_TIMEOUT": "10", "STAGE_NEXT_TIMEOUT": "10"}
 

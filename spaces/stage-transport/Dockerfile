@@ -5,7 +5,7 @@ FROM python:3.12-slim-bookworm
 
 RUN useradd --create-home --uid 1000 user
 WORKDIR /home/user/app
-COPY --chown=user transport/__init__.py transport/wire.py transport/client.py transport/server.py transport/probe.py ./transport/
+COPY --chown=user transport/__init__.py transport/wire.py transport/client.py transport/server.py transport/probe.py transport/ws.py transport/ws_probe.py ./transport/
 USER user
 ENV PYTHONUNBUFFERED=1 PORT=7860
 EXPOSE 7860

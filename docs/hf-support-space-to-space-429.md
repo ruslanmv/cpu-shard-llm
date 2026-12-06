@@ -25,7 +25,12 @@ Spaces: `ruslanmv/cpu-shard-pipe-0`, `-1`, `-2`, `-3` (private, CPU Basic, Docke
 2. Does an authenticated request (user token, or a Space's own token) get a separate or higher budget than an anonymous one?
 3. Is the 429 meant to carry a `Retry-After` header we can rely on? Our stages now stop calling the next Space until `Retry-After` has passed, and fall back to 30 s when the header is missing.
 4. Is there a supported way for Spaces owned by the same account to talk to each other without passing through the public ingress for every request, such as a private network or an internal hostname?
-5. If continuous Space-to-Space traffic of about 1–10 small requests per second is outside the intended use of CPU Basic Spaces, what product would you recommend for it?
+5. Are authenticated persistent WebSocket connections supported between two private CPU Basic Spaces? The client is a Space that opens `wss://<owner>-<space>.hf.space/...` with `Authorization: Bearer <token>`. If so:
+   - What message rate and message size apply on one connection?
+   - How long may a connection stay open, and what idle timeout applies?
+   - How does the ingress signal a limit on an open connection: a close code, or a 429 on the next upgrade?
+   - Does one long-lived connection count as one request against the budget in question 1?
+6. If continuous Space-to-Space traffic of about 1–10 small requests per second is outside the intended use of CPU Basic Spaces, what product would you recommend for it?
 
 Thank you.
 

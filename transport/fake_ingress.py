@@ -14,6 +14,8 @@ then point the previous stage's STAGE_NEXT_URL at port 7882. Standard library on
 import argparse
 import http.client
 import http.server
+import select
+import socket
 import threading
 import time
 import urllib.parse
@@ -36,6 +38,19 @@ class Ingress(http.server.ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.forwarded = self.rejected = 0
         self.limited_until = 0.0
+        self.tunnels = set()  # open WebSocket connections: (client socket, upstream socket)
+
+    def drop_connections(self):
+        """Close every open WebSocket tunnel, as an ingress restart or idle limit would."""
+        with self.lock:
+            tunnels, self.tunnels = list(self.tunnels), set()
+        for pair in tunnels:
+            for sock in pair:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        return len(tunnels)
 
     def limit_now(self, seconds=None):
         """Start a rate-limit window now, as if the budget were spent."""
@@ -76,6 +91,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(PAGE)
             return
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            return self._tunnel()
         upstream = http.client.HTTPConnection(*self.server.target, timeout=120)
         try:
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
@@ -94,6 +111,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _tunnel(self):
+        """Pass a WebSocket upgrade through and splice both directions until either side closes."""
+        upstream = socket.create_connection(self.server.target, timeout=120)
+        head = f"{self.command} {self.path} HTTP/1.1\r\n" + "".join(
+            f"{k}: {v}\r\n" for k, v in self.headers.items()) + "\r\n"
+        upstream.sendall(head.encode("latin-1"))
+        client = self.connection
+        pair = (client, upstream)
+        with self.server.lock:
+            self.server.tunnels.add(pair)
+        self.close_connection = True
+        # A client sends nothing after the upgrade request until it reads the 101, so no bytes are buffered.
+        try:
+            while True:
+                ready, _, _ = select.select([client, upstream], [], [], 300)
+                if not ready:
+                    break
+                for sock in ready:
+                    data = sock.recv(65536)
+                    if not data:
+                        return
+                    (upstream if sock is client else client).sendall(data)
+        except OSError:
+            pass
+        finally:
+            with self.server.lock:
+                self.server.tunnels.discard(pair)
+            for sock in pair:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            upstream.close()
 
     do_GET = do_POST = _relay
 
