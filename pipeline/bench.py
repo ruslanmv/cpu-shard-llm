@@ -66,6 +66,7 @@ class Client:
     def __init__(self, endpoint, key, timeout, template_kwargs):
         self.endpoint, self.key, self.timeout = endpoint.rstrip("/"), key, timeout
         self.template_kwargs = template_kwargs
+        self.speculative = False
 
     def _request(self, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -83,6 +84,8 @@ class Client:
                 "cache_prompt": False}
         if self.template_kwargs:
             body["chat_template_kwargs"] = self.template_kwargs
+        if self.speculative:
+            body["cpu_shard"] = {"speculative": True}
         if not stream:
             started = time.perf_counter()
             with urllib.request.urlopen(self._request("/v1/chat/completions", body), timeout=self.timeout) as r:
@@ -207,6 +210,8 @@ def main(argv=None):
     parser.add_argument("--greedy-tokens", type=int, default=32)
     parser.add_argument("--skip", default="", help="comma list of short,long,concurrent,qa,greedy")
     parser.add_argument("--no-thinking", action="store_true")
+    parser.add_argument("--speculative", action="store_true",
+                        help="ask for speculative decoding (cpu_shard.speculative=true); it is off by default")
     parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("--expect", default="",
                         help="stage settings every stage must report, e.g. dtype=f32,quant=int8w,wire=f32")
@@ -215,6 +220,7 @@ def main(argv=None):
     skip = set(filter(None, args.skip.split(",")))
     client = Client(args.endpoint, os.environ[args.key_env], args.timeout,
                     {"enable_thinking": False} if args.no_thinking else {})
+    client.speculative = args.speculative
     report = {"label": args.label, "endpoint": args.endpoint, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "max_tokens": args.max_tokens, "pipeline": describe(client)}
     mismatched = check_settings(report["pipeline"], args.expect)

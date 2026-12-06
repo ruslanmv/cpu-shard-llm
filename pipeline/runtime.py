@@ -200,6 +200,36 @@ class StageUnavailable(RuntimeError):
     pass
 
 
+class ReplayMismatch(RuntimeError):
+    """A replayed call returned different tokens than the original call."""
+
+
+class Ledger:
+    """Every call one request made to the chain, so lost stage state can be rebuilt exactly.
+
+    Each entry is (position, tokens, options, returned tokens). Replaying the same
+    calls in the same order gives every stage the same batch shapes as before, so
+    shape-dependent kernels (int8 kernel vs dequantize, bf16 vs fp32 for small
+    batches) produce the same cache. Replaying generated tokens as one prefill
+    batch does not: with int8w weights that changed greedy output.
+    """
+
+    def __init__(self, coordinator, session):
+        self.coordinator, self.session, self.calls = coordinator, session, []
+
+    def call(self, position, tokens, options):
+        result = self.coordinator._call(self.session, position, tokens, options)
+        self.calls.append((position, list(tokens), dict(options), list(result["tokens"])))
+        return result
+
+    def replay(self):
+        for index, (position, tokens, options, expected) in enumerate(self.calls):
+            got = self.coordinator._call(self.session, position, tokens, options)["tokens"]
+            if got != expected:
+                raise ReplayMismatch(f"replayed call {index} at position {position} returned {got[:4]}, "
+                                     f"not {expected[:4]}")
+
+
 class Coordinator:
     """Generation loop on stage 0. Thread-safe; one session per request."""
 
@@ -227,47 +257,55 @@ class Coordinator:
             result["logits"] = from_bytes(payload, dtype, shape)
         return result
 
-    def _prefill(self, session, tokens, options):
-        result, position, chunks = None, 0, []
+    def _prefill(self, ledger, tokens, options):
+        result, chunks = None, []
         for start in range(0, len(tokens), self.prefill_chunk):
-            chunk = tokens[start:start + self.prefill_chunk]
-            result = self._call(session, position, chunk, options)
+            result = ledger.call(start, tokens[start:start + self.prefill_chunk], options)
             chunks.append(result.get("timings", []))
-            position += len(chunk)
         if result is not None:
             result["prefill_chunks"] = chunks
         return result
 
+    def _recover(self, error, replays):
+        """Count a replay; wait for the chain if a stage is down. Raises when out of replays."""
+        self.replays += 1
+        if replays > self.max_replays:
+            raise error
+        if isinstance(error, StageUnavailable):
+            self._wait_for_chain()
+
     def generate(self, prompt, max_tokens, options=None, stop=(), on_step=None):
-        """Yield generated token IDs. on_step(result) receives per-step timings."""
+        """Yield generated token IDs. on_step(result) receives per-step timings.
+
+        After a stage loses this session, every stage's cache is rebuilt by
+        replaying the recorded calls with their original prefill and decode
+        boundaries, then generation continues where it stopped.
+        """
         options = dict(options or {})
-        session = uuid.uuid4().hex
+        ledger = Ledger(self, uuid.uuid4().hex)
         generated, replays = [], 0
         while True:
             try:
                 if not generated:
-                    result = self._prefill(session, prompt, options)
-                else:
-                    # Replay after state loss: rebuild every stage's cache.
-                    result = self._prefill(session, prompt + generated[:-1], options)
-                    result = self._call(session, len(prompt) + len(generated) - 1, generated[-1:], options)
-                while True:
+                    ledger.calls.clear()  # nothing was emitted: start over
+                    result = self._prefill(ledger, prompt, options)
                     if on_step:
                         on_step(result)
-                    token = result["tokens"][0]
-                    generated.append(token)
-                    yield token
-                    if token in stop or len(generated) >= max_tokens:
-                        return
+                    generated.append(result["tokens"][0])
+                    yield generated[-1]
+                else:
+                    ledger.replay()
+                while generated[-1] not in stop and len(generated) < max_tokens:
                     position = len(prompt) + len(generated) - 1
-                    result = self._call(session, position, [token], options)
+                    result = ledger.call(position, [generated[-1]], options)
+                    if on_step:
+                        on_step(result)
+                    generated.append(result["tokens"][0])
+                    yield generated[-1]
+                return
             except (SessionLost, StageUnavailable) as error:
                 replays += 1
-                self.replays += 1
-                if replays > self.max_replays:
-                    raise
-                if isinstance(error, StageUnavailable):
-                    self._wait_for_chain()
+                self._recover(error, replays)
 
     def speculate(self, prompt, max_tokens, draft, k=4, stop=(), on_step=None, stats=None):
         """Greedy speculative decoding with a local draft model. Yields token IDs.
@@ -277,26 +315,27 @@ class Coordinator:
         each. The longest agreeing prefix is kept, plus the target's own next
         token, so the output equals plain greedy decoding of the target.
         Rejected positions are dropped by rewinding every stage's cache.
+        After state loss the recorded verify batches are replayed as they were.
         """
         stats = stats if stats is not None else {}
         stats.update(rounds=0, proposed=0, accepted=0, draft_ms=0.0, verify_ms=0.0)
-        session = uuid.uuid4().hex
+        ledger = Ledger(self, uuid.uuid4().hex)
         verify = {"all_tokens": True, "rewind": True}
         generated, replays = [], 0
         while True:
             try:
                 if not generated:
-                    result = self._prefill(session, prompt, {})
+                    ledger.calls.clear()
+                    result = self._prefill(ledger, prompt, {})
                     if on_step:
                         on_step(result)
                     generated.append(result["tokens"][0])
                     yield generated[-1]
-                else:  # replay after state loss
-                    self._prefill(session, prompt + generated[:-1], {})
-                d_cache, d_len = draft.new_cache(), 0
+                else:
+                    ledger.replay()
+                d_cache = draft.new_cache()
                 with torch.inference_mode():
                     draft(torch.tensor([prompt + generated[:-1]]), d_cache)
-                d_len = len(prompt) + len(generated) - 1
                 while generated[-1] not in stop and len(generated) < max_tokens:
                     position = len(prompt) + len(generated) - 1   # where generated[-1] goes
                     budget = min(k, max_tokens - len(generated) - 1)
@@ -314,7 +353,7 @@ class Coordinator:
                             feed = proposals[-1:]
                     stats["draft_ms"] += (time.perf_counter() - started) * 1000
                     started = time.perf_counter()
-                    result = self._call(session, position, [generated[-1]] + proposals, verify)
+                    result = ledger.call(position, [generated[-1]] + proposals, verify)
                     stats["verify_ms"] += (time.perf_counter() - started) * 1000
                     if on_step:
                         on_step(result)
@@ -333,11 +372,7 @@ class Coordinator:
                 return
             except (SessionLost, StageUnavailable) as error:
                 replays += 1
-                self.replays += 1
-                if replays > self.max_replays:
-                    raise
-                if isinstance(error, StageUnavailable):
-                    self._wait_for_chain()
+                self._recover(error, replays)
 
     def _wait_for_chain(self):
         """Block until every stage answers, or raise StageUnavailable."""

@@ -47,6 +47,8 @@ def main(argv=None):
     parser.add_argument("--draft-dtype", default="bf16")
     parser.add_argument("--draft-quant", default="")
     parser.add_argument("--spec-k", default="4")
+    parser.add_argument("--spec-default", default="off", choices=("off", "on"),
+                        help="use the draft unless a request opts out; off: only for cpu_shard.speculative=true")
     parser.add_argument("--gguf-repo", default="")
     parser.add_argument("--gguf-file", default="")
     parser.add_argument("--gguf-revision", default="")
@@ -68,7 +70,7 @@ def main(argv=None):
             if index == 0:
                 variables.update({"STAGE_DRAFT_REPO": args.draft_model, "STAGE_DRAFT_REVISION": args.draft_revision,
                                   "STAGE_DRAFT_DTYPE": args.draft_dtype, "STAGE_DRAFT_QUANT": args.draft_quant,
-                                  "STAGE_SPEC_K": args.spec_k})
+                                  "STAGE_SPEC_K": args.spec_k, "STAGE_SPEC_DEFAULT": args.spec_default})
             plan.append(("variables", repo, variables))
         plan += [("pause", repo, None) for repo in repos[count:]]
     elif args.action == "llamacpp":

@@ -28,9 +28,20 @@ The [layer pipeline](pipeline.md) splits one checkpoint into contiguous layer st
   - The ZeroGPU bf16 reference reaches 39.7 tok/s.
 - **Why:** splitting a dense model buys memory, not speed, because stages run one after another.
 
-The next candidate is a mixture-of-experts model whose int8 weights need several Spaces but whose active parameters are small, Qwen3-30B-A3B-Instruct-2507. It needs mixture-of-experts layers in `pipeline/model.py`, or llama.cpp RPC carried over the stage transport. Open issue: two live speculative-decoding runs dropped a connection at stage 0. Capture the Space logs on the next run.
+The next candidate is a mixture-of-experts model whose int8 weights need several Spaces but whose active parameters are small, Qwen3-30B-A3B-Instruct-2507. It needs mixture-of-experts layers in `pipeline/model.py`, or llama.cpp RPC carried over the stage transport. Open issue: two live speculative-decoding runs dropped a connection at stage 0. Speculative decoding is now off by default; capture the Space logs on the next run that enables it.
 
 Research tooling for later sessions is in `tools/research/`, `tools/mcp/server.py` (registered in `.mcp.json`), `spaces/zerogpu-reference/`, and the `cpu-shard-research` skill. Pause every Space after a live run.
+
+## Streaming and recovery: in progress
+
+- **Exact replay.** After a stage loses state, the coordinator replays the calls it recorded, with their original prefill and decode boundaries, and checks that each returns the same tokens. The earlier replay resent generated tokens as one prefill batch. With int8w that changed greedy output for 2 of 8 Qwen3-0.6B prompts; exact replay makes all 8 match.
+- **HTTP errors before the first token.** A failure before the first token returns a JSON error: 503 with `Retry-After`, or 502. A failure mid-stream ends the stream without `[DONE]`.
+- **Speculative decoding is opt-in.**
+- **Model-dependent test.** `TestInt8ReplayOnQwen3` runs only when `CPU_SHARD_QWEN3_06B_STAGES` points to split Qwen3-0.6B stages.
+
+**Next milestones:**
+1. A capacity test with Qwen3-14B in bf16 and a short context. Its weights exceed one Space's 16 GB limit, so four Spaces must hold it.
+2. Qwen3-30B-A3B, once mixture-of-experts execution and memory-bounded weight loading exist. Its projected 2–3 tok/s is a hypothesis for that benchmark.
 
 ## First change for the Spaces target (original plan)
 
