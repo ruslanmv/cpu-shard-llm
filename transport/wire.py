@@ -20,7 +20,7 @@ MAGIC = b"CST1"
 PREFIX = struct.Struct("<4sI")
 MAX_HEADER_BYTES = 16 * 1024
 DTYPE_SIZES = {"f32": 4, "f16": 2, "bf16": 2, "i64": 8, "i32": 4, "u8": 1}
-CONTEXT_KEYS = ("revision", "session", "position", "stage")
+CONTEXT_KEYS = ("revision", "session", "position", "stage", "options")
 SIGNATURE_VERSION = "v1"
 DEFAULT_CLOCK_SKEW = 60
 

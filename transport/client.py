@@ -136,6 +136,12 @@ class StageClient:
     def relay(self, frame, delay_ms=0):
         return self._expect_frame("/v1/relay" + _delay(delay_ms), frame)
 
+    def forward(self, frame):
+        return self._expect_frame("/v1/forward", frame)
+
+    def chain(self, frame):
+        return self._expect_frame("/v1/chain", frame)
+
     def info(self):
         status, _, data, _ = self.request("GET", "/v1/info")
         if status != 200:

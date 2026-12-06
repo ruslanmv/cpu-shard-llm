@@ -18,6 +18,20 @@ The existing smoke test served SmolLM2 with model weights and KV cache on four C
 
 The [stage transport](stage-transport.md) carries signed binary tensor frames between Spaces over HTTPS. It passed byte-exact round trips, credential rejection, timeouts, and payload limits in local tests, in two Docker containers, and on two live CPU Basic Spaces. Between Spaces it measured 6.7 ms p50 for an 8 KiB round trip and 67.6 ms for 4 MiB. Restarting a Space caused no failed requests, so stages must detect state loss through the `X-Stage-Instance` header. The Spaces see 16 CPUs on a 2-CPU quota, and their `/proc/meminfo` describes the host, so stages must set their thread count and memory budget explicitly. The next Spaces milestone is the four-stage layer split with output equality against the unsharded model.
 
+## Spaces layer pipeline: done
+
+The [layer pipeline](pipeline.md) splits one checkpoint into contiguous layer stages on separate CPU Basic Spaces, with stage 0 serving the OpenAI chat API.
+- **Correctness:** greedy output was token-identical to unsharded transformers in 8 of 8 prompts, locally and on four live Spaces (Qwen3-0.6B). A stage restart mid-generation recovers by replaying the session.
+- **Qwen3-4B results:**
+  - The best four-Space setting decodes at 2.2–2.5 tok/s (int8w, bf16 activations between stages).
+  - llama.cpp Q8_0 on one Space reaches 4.0 tok/s at the same quality floor.
+  - The ZeroGPU bf16 reference reaches 39.7 tok/s.
+- **Why:** splitting a dense model buys memory, not speed, because stages run one after another.
+
+The next candidate is a mixture-of-experts model whose int8 weights need several Spaces but whose active parameters are small, Qwen3-30B-A3B-Instruct-2507. It needs mixture-of-experts layers in `pipeline/model.py`, or llama.cpp RPC carried over the stage transport. Open issue: two live speculative-decoding runs dropped a connection at stage 0. Capture the Space logs on the next run.
+
+Research tooling for later sessions is in `tools/research/`, `tools/mcp/server.py` (registered in `.mcp.json`), `spaces/zerogpu-reference/`, and the `cpu-shard-research` skill. Pause every Space after a live run.
+
 ## First change for the Spaces target (original plan)
 
 Build the smallest feasibility fixture in the [CPU Spaces research plan](cpu-spaces-algorithm-research.md). Start with an authenticated binary tensor request between two eligible CPU Basic Spaces. Measure latency and payload limits, then exercise a small checkpoint across four stages. Keep the model revision and inputs fixed so output equality and timing can be compared with the single-instance reference. If platform access blocks the live probe, validate the fixture locally and record the pending Spaces check.
@@ -41,7 +55,7 @@ Build the smallest feasibility fixture in the [CPU Spaces research plan](cpu-spa
 Run the existing checks from the repository root before opening a PR. For runtime changes, also run the small-model Compose verifier and the relevant worker-failure test.
 
 ```bash
-python3 -m unittest -v deploy.test_hf_jobs transport.test_transport
+python3 -m unittest -v deploy.test_hf_jobs transport.test_transport pipeline.test_pipeline tools.mcp.test_server
 python3 -m py_compile runtime/launch.py integrations/ollabridge/verify.py
 CPU_MESH_API_KEY=config-validation-only docker compose config --quiet
 ```

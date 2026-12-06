@@ -1,0 +1,27 @@
+{
+ "space": "ruslanmv/cpu-shard-gpu-ref",
+ "note": "end to end: queue, ZeroGPU allocation, and 32-token generation",
+ "requests": [
+  {
+   "wall_s": 2.23,
+   "text": "Humans live on Earth."
+  },
+  {
+   "wall_s": 0.4,
+   "text": "Humans live on Earth."
+  },
+  {
+   "wall_s": 0.45,
+   "text": "Humans live on Earth."
+  },
+  {
+   "wall_s": 0.39,
+   "text": "Humans live on Earth."
+  },
+  {
+   "wall_s": 0.41,
+   "text": "Humans live on Earth."
+  }
+ ],
+ "median_wall_s": 0.41
+}

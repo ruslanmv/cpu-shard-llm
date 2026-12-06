@@ -1,0 +1,15 @@
+{
+ "stage_killed": 2,
+ "killed_after_s": 1.5,
+ "down_for_s": 3,
+ "uninterrupted_tokens": 200,
+ "uninterrupted_s": 13.54,
+ "recovered": true,
+ "recovered_tokens": 200,
+ "identical": true,
+ "recovered_s": 21.03,
+ "error": null,
+ "replays": 1,
+ "stage2_instance_before": "f1262610a4bc4dcc",
+ "stage2_instance_after": "e08245ca5a00410b"
+}

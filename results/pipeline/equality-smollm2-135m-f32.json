@@ -1,0 +1,121 @@
+{
+ "label": "smollm2-135m f32, 4 local stages, 1 thread each",
+ "source": "/home/user/models/SmolLM2-135M-Instruct",
+ "endpoint": "http://127.0.0.1:8090",
+ "max_tokens": 64,
+ "reference": {
+  "runtime": "transformers",
+  "dtype": "float32",
+  "threads": 4,
+  "torch": "2.15.0+cpu"
+ },
+ "template_kwargs": {},
+ "rows": [
+  {
+   "id": "physics",
+   "prompt_tokens": 40,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1548.9,
+   "pipeline_ms": 4244.0,
+   "pipeline_ttft_ms": 171.28,
+   "pipeline_decode_tok_s": 15.516,
+   "pipeline_text": "The sky appears blue because the Earth's atmosphere scatters sunlight in all directions, including blue light, which is scattered more than other colors by large molecules like water droplets in cloud"
+  },
+  {
+   "id": "arithmetic",
+   "prompt_tokens": 47,
+   "reference_tokens": 13,
+   "pipeline_tokens": 13,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 413.6,
+   "pipeline_ms": 1039.4,
+   "pipeline_ttft_ms": 180.06,
+   "pipeline_decode_tok_s": 15.163,
+   "pipeline_text": "17 multiplied by 23 equals 425."
+  },
+  {
+   "id": "code",
+   "prompt_tokens": 46,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1658.3,
+   "pipeline_ms": 4490.7,
+   "pipeline_ttft_ms": 183.37,
+   "pipeline_decode_tok_s": 14.633,
+   "pipeline_text": "Here's a Python function that returns the n-th Fibonacci number iteratively:\n\n```python\ndef fibonacci(n):\n    if n <= 0:\n        return 0\n    elif n == 1:\n        return 1\n    else:\n        a, b = 0, "
+  },
+  {
+   "id": "json",
+   "prompt_tokens": 53,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1729.7,
+   "pipeline_ms": 4352.6,
+   "pipeline_ttft_ms": 193.33,
+   "pipeline_decode_tok_s": 15.154,
+   "pipeline_text": "Here is a simple Python function that returns a JSON object with keys \"city\" and \"country\" for the capital of Japan:\n\n```python\nimport json\n\ndef get_capital_json(city, country):\n    return {\n        \""
+  },
+  {
+   "id": "summary",
+   "prompt_tokens": 38,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1682.7,
+   "pipeline_ms": 4673.9,
+   "pipeline_ttft_ms": 181.71,
+   "pipeline_decode_tok_s": 14.031,
+   "pipeline_text": "The water cycle is like a big river that flows through the earth. It starts when the sun heats up the ground, and it turns into water. Then, it goes through a big hole called a river, and it turns int"
+  },
+  {
+   "id": "translate",
+   "prompt_tokens": 44,
+   "reference_tokens": 19,
+   "pipeline_tokens": 19,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 568.8,
+   "pipeline_ms": 1428.0,
+   "pipeline_ttft_ms": 176.88,
+   "pipeline_decode_tok_s": 15.211,
+   "pipeline_text": "En fran\u00e7ais, cette biblioth\u00e8que est disponible \u00e0 nuit."
+  },
+  {
+   "id": "reasoning",
+   "prompt_tokens": 59,
+   "reference_tokens": 43,
+   "pipeline_tokens": 43,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1328.2,
+   "pipeline_ms": 3152.8,
+   "pipeline_ttft_ms": 208.84,
+   "pipeline_decode_tok_s": 14.618,
+   "pipeline_text": "The train leaves at 14:10 and arrives at 16:45, so it takes 16:45 - 14:10 = 2 hours to travel."
+  },
+  {
+   "id": "list",
+   "prompt_tokens": 44,
+   "reference_tokens": 61,
+   "pipeline_tokens": 61,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 1676.1,
+   "pipeline_ms": 4496.3,
+   "pipeline_ttft_ms": 182.09,
+   "pipeline_decode_tok_s": 14.147,
+   "pipeline_text": "Here are five prime numbers greater than 50:\n\n1. 27\n2. 38\n3. 53\n4. 70\n5. 11\n\nThese numbers are not prime numbers, but they are prime numbers greater than 50."
+  }
+ ],
+ "equal": 8,
+ "prompts": 8
+}

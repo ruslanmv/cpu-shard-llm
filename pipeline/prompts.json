@@ -1,0 +1,10 @@
+[
+ {"id": "physics", "messages": [{"role": "user", "content": "Explain in two sentences why the sky is blue."}]},
+ {"id": "arithmetic", "messages": [{"role": "user", "content": "What is 17 multiplied by 23? Answer with the number only."}]},
+ {"id": "code", "messages": [{"role": "user", "content": "Write a Python function that returns the n-th Fibonacci number iteratively."}]},
+ {"id": "json", "messages": [{"role": "user", "content": "Return a JSON object with keys \"city\" and \"country\" for the capital of Japan. Output JSON only."}]},
+ {"id": "summary", "messages": [{"role": "system", "content": "You are a concise assistant."}, {"role": "user", "content": "Summarize the water cycle for a ten-year-old in three bullet points."}]},
+ {"id": "translate", "messages": [{"role": "user", "content": "Translate to French: The library opens at nine in the morning."}]},
+ {"id": "reasoning", "messages": [{"role": "user", "content": "A train leaves at 14:10 and arrives at 16:45. How long is the trip? Explain briefly."}]},
+ {"id": "list", "messages": [{"role": "user", "content": "List five prime numbers greater than 50, separated by commas."}]}
+]

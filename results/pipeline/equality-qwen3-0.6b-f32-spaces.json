@@ -1,0 +1,121 @@
+{
+ "label": "qwen3-0.6b f32, 4 live CPU Basic Spaces",
+ "source": "/home/user/models/Qwen3-0.6B",
+ "endpoint": "https://ruslanmv-cpu-shard-pipe-0.hf.space",
+ "max_tokens": 64,
+ "reference": {
+  "runtime": "transformers",
+  "dtype": "float32",
+  "threads": 2,
+  "torch": "2.15.0+cpu"
+ },
+ "template_kwargs": {},
+ "rows": [
+  {
+   "id": "physics",
+   "prompt_tokens": 19,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 7835.0,
+   "pipeline_ms": 14680.3,
+   "pipeline_ttft_ms": 527.93,
+   "pipeline_decode_tok_s": 4.586,
+   "pipeline_text": "<think>\nOkay, the user wants me to explain why the sky is blue in two sentences. Let me start by recalling the basic reason. I know that the sky appears blue because of Rayleigh scattering. But I need"
+  },
+  {
+   "id": "arithmetic",
+   "prompt_tokens": 25,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 7783.8,
+   "pipeline_ms": 15040.3,
+   "pipeline_ttft_ms": 641.05,
+   "pipeline_decode_tok_s": 4.44,
+   "pipeline_text": "<think>\nOkay, so I need to figure out what 17 multiplied by 23 is. Let me think. Hmm, multiplying two numbers... I remember that there are some tricks or methods to do this more easily, especially if "
+  },
+  {
+   "id": "code",
+   "prompt_tokens": 22,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 8113.0,
+   "pipeline_ms": 13980.9,
+   "pipeline_ttft_ms": 514.49,
+   "pipeline_decode_tok_s": 4.785,
+   "pipeline_text": "<think>\nOkay, I need to write a Python function that returns the nth Fibonacci number iteratively. Hmm, let's think about how to approach this.\n\nFirst, what's the Fibonacci sequence? It starts with 0 "
+  },
+  {
+   "id": "json",
+   "prompt_tokens": 31,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 8097.0,
+   "pipeline_ms": 14655.9,
+   "pipeline_ttft_ms": 585.6,
+   "pipeline_decode_tok_s": 4.544,
+   "pipeline_text": "<think>\nOkay, the user wants me to return a JSON object with keys \"city\" and \"country\" for the capital of Japan. Let me think. Japan's capital is Tokyo, right? And the country is Japan. So the JSON sh"
+  },
+  {
+   "id": "summary",
+   "prompt_tokens": 35,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 7777.9,
+   "pipeline_ms": 15173.3,
+   "pipeline_ttft_ms": 664.16,
+   "pipeline_decode_tok_s": 4.438,
+   "pipeline_text": "<think>\nOkay, the user wants a summary of the water cycle for a ten-year-old in three bullet points. Let me start by recalling the main components of the water cycle. The key elements are evaporation,"
+  },
+  {
+   "id": "translate",
+   "prompt_tokens": 21,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 7422.2,
+   "pipeline_ms": 14620.4,
+   "pipeline_ttft_ms": 545.42,
+   "pipeline_decode_tok_s": 4.542,
+   "pipeline_text": "<think>\nOkay, the user wants me to translate \"The library opens at nine in the morning.\" into French. Let me start by breaking down the sentence. \n\nFirst, \"The library\" is straightforward. In French, "
+  },
+  {
+   "id": "reasoning",
+   "prompt_tokens": 37,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 7810.9,
+   "pipeline_ms": 15099.7,
+   "pipeline_ttft_ms": 655.58,
+   "pipeline_decode_tok_s": 4.452,
+   "pipeline_text": "<think>\nOkay, so I need to figure out how long the train trip took from 14:10 to 16:45. Let me think. First, I should probably convert both times to the same format so I can compare them easily. Maybe"
+  },
+  {
+   "id": "list",
+   "prompt_tokens": 22,
+   "reference_tokens": 64,
+   "pipeline_tokens": 64,
+   "equal": true,
+   "first_divergence": null,
+   "reference_ms": 8197.1,
+   "pipeline_ms": 15232.3,
+   "pipeline_ttft_ms": 562.28,
+   "pipeline_decode_tok_s": 4.346,
+   "pipeline_text": "<think>\nOkay, so I need to list five prime numbers greater than 50, and they should be separated by commas. Let me think. First, I remember that prime numbers are numbers greater than 1 that have no d"
+  }
+ ],
+ "equal": 8,
+ "prompts": 8
+}

@@ -1,0 +1,107 @@
+{
+ "model": "Qwen/Qwen3-4B-Instruct-2507",
+ "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+ "ranges": "0-10,10-20,20-30,30-36",
+ "balance": "compute",
+ "corpus": {
+  "repo": "Salesforce/wikitext",
+  "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "file": "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+  "windows": 4,
+  "window_tokens": 512
+ },
+ "torch": "2.15.0+cpu",
+ "threads": 4,
+ "rows": [
+  {
+   "setting": "f32",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 13.1234,
+   "top1_agreement": 1.0,
+   "mean_kl": 0.0,
+   "stage_seconds": [
+    9.01,
+    8.76,
+    8.45,
+    7.98
+   ]
+  },
+  {
+   "setting": "bf16",
+   "dtype": "bf16",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 13.1405,
+   "top1_agreement": 0.98875,
+   "mean_kl": 0.000419,
+   "stage_seconds": [
+    2.68,
+    2.54,
+    1.94,
+    2.08
+   ]
+  },
+  {
+   "setting": "f32+wire-bf16",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "bf16",
+   "perplexity": 13.1241,
+   "top1_agreement": 0.99951,
+   "mean_kl": 4e-06,
+   "stage_seconds": [
+    8.85,
+    9.46,
+    8.74,
+    8.41
+   ]
+  },
+  {
+   "setting": "int8w",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "f32",
+   "perplexity": 13.222,
+   "top1_agreement": 0.98288,
+   "mean_kl": 0.001584,
+   "stage_seconds": [
+    12.65,
+    13.42,
+    12.65,
+    12.5
+   ]
+  },
+  {
+   "setting": "int4-g32-head8",
+   "dtype": "f32",
+   "quant": "int4-g32-head8",
+   "wire": "f32",
+   "perplexity": 14.402,
+   "top1_agreement": 0.91194,
+   "mean_kl": 0.08101,
+   "stage_seconds": [
+    14.44,
+    14.65,
+    14.74,
+    14.06
+   ]
+  },
+  {
+   "setting": "int4-g64-head8",
+   "dtype": "f32",
+   "quant": "int4-g64-head8",
+   "wire": "f32",
+   "perplexity": 14.3375,
+   "top1_agreement": 0.88112,
+   "mean_kl": 0.097835,
+   "stage_seconds": [
+    14.48,
+    14.7,
+    18.33,
+    13.89
+   ]
+  }
+ ]
+}

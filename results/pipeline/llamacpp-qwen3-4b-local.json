@@ -1,0 +1,48 @@
+{
+ "tool": "llama-perplexity (llama.cpp b12977, CPU)",
+ "model": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+ "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+ "base": "Qwen3-4B-Instruct-2507-F16.gguf",
+ "text": "wikitext-2-raw-v1 test (Salesforce/wikitext b08601e)",
+ "context": 512,
+ "chunks": 8,
+ "threads": 4,
+ "note": "llama-perplexity scores the second half of each 512-token chunk; KL and top-1 are against the F16 GGUF.",
+ "rows": [
+  {
+   "format": "F16",
+   "ppl": 10.8476,
+   "kl": 0.0,
+   "same_top1": 1.0
+  },
+  {
+   "format": "Q8_0",
+   "ppl": 11.0039,
+   "ppl_ratio": 1.0144,
+   "kl": 0.001317,
+   "same_top1": 0.98824
+  },
+  {
+   "format": "Q4_K_M",
+   "ppl": 11.0889,
+   "ppl_ratio": 1.0222,
+   "kl": 0.029641,
+   "same_top1": 0.92157
+  }
+ ],
+ "speed_local_2_threads_icelake_kernels": {
+  "host": "this container's Xeon @ 2.30GHz, taskset 2 CPUs, libggml-cpu-icelake only",
+  "F16": {
+   "pp512": 18.04,
+   "tg32": 2.79
+  },
+  "Q8_0": {
+   "pp512": 24.24,
+   "tg32": 3.71
+  },
+  "Q4_K_M": {
+   "pp512": 37.02,
+   "tg32": 5.96
+  }
+ }
+}

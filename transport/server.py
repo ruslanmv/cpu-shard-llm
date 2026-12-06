@@ -118,12 +118,21 @@ def _cpu():
     return info
 
 
+class RouteError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 class StageServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, config, tls_context=None):
+    def __init__(self, address, config, tls_context=None, routes=None):
         self.config = config
+        # Extra signed POST routes: path -> callable(header, payload) returning
+        # (frame bytes, extra headers). Raise RouteError for an HTTP error.
+        self.routes = dict(routes or {})
         self.tls_context = tls_context
         self.local = threading.local()
         # Changes on every process start. A restarted stage has lost its state
@@ -289,7 +298,7 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self._path()
-        if path not in ("/v1/echo", "/v1/relay"):
+        if path not in ("/v1/echo", "/v1/relay") and path not in self.server.routes:
             return self._reject(404, "not found")
         length = self._content_length()
         if length is None:
@@ -312,10 +321,23 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
         if wire.body_digest(body) != digest:
             return self._error(400, "body does not match signed digest")
         try:
-            header, _ = wire.decode(body)
+            header, payload = wire.decode(body)
         except wire.FrameError as error:
             return self._error(400, f"bad tensor frame: {error}")
         extra = {"X-Stage-Read-Ms": f"{(started - read_started) * 1000:.3f}"}
+        if path in self.server.routes:
+            try:
+                data, route_headers = self.server.routes[path](header, payload)
+            except RouteError as error:
+                return self._error(error.status, str(error))
+            except wire.FrameError as error:
+                return self._error(400, f"bad tensor frame: {error}")
+            except Exception as error:  # noqa: BLE001 - answer instead of dropping the connection
+                LOG.exception("route %s failed", path)
+                return self._error(500, f"stage error: {type(error).__name__}")
+            extra.update(route_headers)
+            extra["X-Stage-Server-Ms"] = f"{(time.perf_counter() - started) * 1000:.3f}"
+            return self._send(200, data, FRAME_TYPE, extra)
         delay_ms = self._delay_ms()
         if delay_ms is None:
             return
@@ -358,9 +380,9 @@ def tls_context(certfile, keyfile):
     return context
 
 
-def serve(config, host="0.0.0.0", port=7860, certfile=None, keyfile=None):
+def serve(config, host="0.0.0.0", port=7860, certfile=None, keyfile=None, routes=None):
     context = tls_context(certfile, keyfile) if certfile else None
-    return StageServer((host, port), config, context)
+    return StageServer((host, port), config, context, routes)
 
 
 def main(argv=None):
