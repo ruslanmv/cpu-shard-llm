@@ -1,0 +1,264 @@
+{
+ "model": "Qwen/Qwen3-14B",
+ "revision": "40c069824f4251a91eefaf281ebe4c544efd3e18",
+ "ranges": "0-2,2-4,4-6,6-8,8-10,10-11,11-12,12-14,14-16,16-18,18-20,20-22,22-24,24-26,26-28,28-30,30-32,32-34,34-36,36-38,38-40",
+ "streamed": true,
+ "path": "decode",
+ "reference_path": "decode",
+ "prefill_tokens": 0,
+ "stage_ranges": "0-11,11-22,22-32,32-40",
+ "wire_casts": 3,
+ "task_reference": "results/pipeline/reference-zerogpu-qwen3-14b-bf16.json",
+ "gpu_reference_qa": 24,
+ "corpus": {
+  "repo": "Salesforce/wikitext",
+  "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "file": "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+  "windows": 6,
+  "window_tokens": 512
+ },
+ "torch": "2.15.0+cpu",
+ "threads": 4,
+ "rows": [
+  {
+   "setting": "f32",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "f32",
+   "path": "decode",
+   "perplexity": 11.0896,
+   "top1_agreement": 1.0,
+   "mean_kl": 0.0,
+   "seconds": 1786.9,
+   "tasks": {
+    "qa_items": 24,
+    "qa_correct_exact": 24,
+    "qa_reproduces_gpu": 24,
+    "qa_gpu_items": 24,
+    "greedy": {
+     "physics": {
+      "identical_prefix": 5,
+      "tokens": 32,
+      "agreement": 0.9375
+     },
+     "arithmetic": {
+      "identical_prefix": 4,
+      "tokens": 4,
+      "agreement": 1.0
+     },
+     "code": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "json": {
+      "identical_prefix": 14,
+      "tokens": 14,
+      "agreement": 1.0
+     },
+     "summary": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "translate": {
+      "identical_prefix": 16,
+      "tokens": 16,
+      "agreement": 1.0
+     },
+     "reasoning": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "list": {
+      "identical_prefix": 19,
+      "tokens": 19,
+      "agreement": 1.0
+     }
+    },
+    "qa_correct": 24
+   }
+  },
+  {
+   "setting": "bf16",
+   "dtype": "bf16",
+   "quant": null,
+   "wire": "f32",
+   "path": "decode",
+   "perplexity": 11.1041,
+   "top1_agreement": 0.98956,
+   "mean_kl": 0.000503,
+   "seconds": 5330.7,
+   "tasks": {
+    "qa_items": 24,
+    "qa_correct_exact": 24,
+    "qa_reproduces_gpu": 24,
+    "qa_gpu_items": 24,
+    "greedy": {
+     "physics": {
+      "identical_prefix": 5,
+      "tokens": 32,
+      "agreement": 0.9375
+     },
+     "arithmetic": {
+      "identical_prefix": 4,
+      "tokens": 4,
+      "agreement": 1.0
+     },
+     "code": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "json": {
+      "identical_prefix": 14,
+      "tokens": 14,
+      "agreement": 1.0
+     },
+     "summary": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "translate": {
+      "identical_prefix": 16,
+      "tokens": 16,
+      "agreement": 1.0
+     },
+     "reasoning": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "list": {
+      "identical_prefix": 19,
+      "tokens": 19,
+      "agreement": 1.0
+     }
+    },
+    "qa_correct": 24
+   }
+  },
+  {
+   "setting": "int8w",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "f32",
+   "path": "decode",
+   "perplexity": 11.0986,
+   "top1_agreement": 0.97978,
+   "mean_kl": 0.002051,
+   "seconds": 1175.6,
+   "tasks": {
+    "qa_items": 24,
+    "qa_correct_exact": 24,
+    "qa_reproduces_gpu": 24,
+    "qa_gpu_items": 24,
+    "greedy": {
+     "physics": {
+      "identical_prefix": 30,
+      "tokens": 32,
+      "agreement": 0.9688
+     },
+     "arithmetic": {
+      "identical_prefix": 4,
+      "tokens": 4,
+      "agreement": 1.0
+     },
+     "code": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "json": {
+      "identical_prefix": 14,
+      "tokens": 14,
+      "agreement": 1.0
+     },
+     "summary": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "translate": {
+      "identical_prefix": 16,
+      "tokens": 16,
+      "agreement": 1.0
+     },
+     "reasoning": {
+      "identical_prefix": 0,
+      "tokens": 32,
+      "agreement": 0.9688
+     },
+     "list": {
+      "identical_prefix": 19,
+      "tokens": 19,
+      "agreement": 1.0
+     }
+    },
+    "qa_correct": 24
+   }
+  },
+  {
+   "setting": "int8w+wire-bf16",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "bf16",
+   "path": "decode",
+   "perplexity": 11.117,
+   "top1_agreement": 0.9801,
+   "mean_kl": 0.002038,
+   "seconds": 1172.3,
+   "tasks": {
+    "qa_items": 24,
+    "qa_correct_exact": 24,
+    "qa_reproduces_gpu": 24,
+    "qa_gpu_items": 24,
+    "greedy": {
+     "physics": {
+      "identical_prefix": 30,
+      "tokens": 32,
+      "agreement": 0.9688
+     },
+     "arithmetic": {
+      "identical_prefix": 4,
+      "tokens": 4,
+      "agreement": 1.0
+     },
+     "code": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "json": {
+      "identical_prefix": 14,
+      "tokens": 14,
+      "agreement": 1.0
+     },
+     "summary": {
+      "identical_prefix": 32,
+      "tokens": 32,
+      "agreement": 1.0
+     },
+     "translate": {
+      "identical_prefix": 16,
+      "tokens": 16,
+      "agreement": 1.0
+     },
+     "reasoning": {
+      "identical_prefix": 0,
+      "tokens": 32,
+      "agreement": 0.9688
+     },
+     "list": {
+      "identical_prefix": 19,
+      "tokens": 19,
+      "agreement": 1.0
+     }
+    },
+    "qa_correct": 24
+   }
+  }
+ ]
+}

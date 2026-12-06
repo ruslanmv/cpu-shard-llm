@@ -400,10 +400,32 @@ Record: [`kernel-qwen3-30b-a3b-int8w-vs-llamacpp-q8_0.json`](../results/pipeline
 - **Network:** it talks over a LAN, not the Hugging Face ingress.
 - **Precision:** it uses 4-bit weights with 8-bit activations. 4-bit settings failed this project's gate: int4 g64 reached 89.3% on this model, and Q4_K_M 92.2% on Qwen3-4B.
 
-### Decode-path gate v2: deployment cuts only, both wire formats, task QA (in progress)
+### Decode-path gate v2: deployment cuts only, both wire formats, task QA (December 6, local)
 
-The v1 decode gate and the older 30B result (97.26% top-1 on the prefill path) rounded activations to bf16 at every 2-layer slice boundary: 23 boundaries for Qwen3-30B-A3B, 19 for Qwen3-14B. A four-stage deployment has three. Gate v2 (`pipeline.quality --path decode --reference-path decode --stage-ranges ...`) casts only at the deployment cuts, runs the fp32 reference on the same decode path, and scores teacher-forced task QA against the same-model GPU reference (`--task-reference`). Results are added here when the runs finish.
+**What changed from v1.** The v1 decode gate, and the older Qwen3-30B-A3B result (97.26% top-1 on the prefill path), rounded activations to bf16 at every 2-layer slice boundary: 23 boundaries for Qwen3-30B-A3B and 19 for Qwen3-14B. A four-stage deployment has three. Gate v2:
+- feeds identical tokens to every setting one token at a time through the production KV-cache path (`--path decode`), with the fp32 reference on the same path (`--reference-path decode`);
+- keeps the memory-bounded loader (2-layer slices, each freed before the next);
+- casts activations only at the deployment cuts (`--stage-ranges`), and compares an fp32 wire with a bf16 wire;
+- scores task QA teacher-forced against the same-model GPU reference (`--tasks --task-reference`). Greedy decoding reproduces a continuation exactly when every argmax matches it, stop token included. QA uses the 24 questions of the GPU reference run, scored against the canonical answer and against the GPU's own answer text; the eight greedy prompts report the identical prefix and token agreement with the GPU output;
+- keeps the floor: top-1 ≥ 98% and mean KL ≤ 0.005 against fp32, on 6 WikiText-2 windows of 512 tokens (3,066 scored positions; one position is 0.033 points).
 
+bf16 runs one sequence per call, as production decodes; batched bf16 rows leave the one-row GEMV kernel. int8w and fp32 run the windows as one batch, which gave identical metrics to one row at a time on Qwen3-0.6B.
+
+**Qwen3-14B**, layout 0-11,11-22,22-32,32-40, three cuts. Record: [`quality-qwen3-14b-decode-v2.json`](../results/pipeline/quality-qwen3-14b-decode-v2.json).
+
+| Setting | Wire | Top-1 vs fp32 | Mean KL | Perplexity | QA vs answer | QA reproduces GPU text | Greedy prompts identical to the GPU | Gate |
+|---|---|---|---|---|---|---|---|---|
+| fp32 | fp32 | 100% | 0 | 11.090 | 24/24 | 24/24 | 6 of 8 (physics diverges at token 5) | reference |
+| bf16 | — | 98.96% | 0.0005 | 11.104 | 24/24 | 24/24 | 6 of 8 (same as fp32) | passes |
+| int8w | fp32 | 97.98% | 0.0021 | 11.099 | 24/24 | 24/24 | 6 of 8 (physics at token 30, reasoning at token 0) | misses top-1 by one position |
+| **int8w** | **bf16** | **98.01%** | **0.0020** | 11.117 | **24/24** | **24/24** | 6 of 8 (same as fp32 wire) | **passes** |
+
+- **The first-milestone setting passes on the production decode path:** int8w with bf16 between stages, 98.01% and KL 0.0020, every QA answer identical to the GPU reference's. The v1 gate gave the same top-1 (98.01%) with 19 cuts, so the bf16 wire costs nothing measurable at three cuts.
+- **The margin is one position.** The fp32 wire scores 97.98%, one position fewer, and the standard error at 3,066 positions is about 0.25 points. Wire format is not the deciding factor; the int8 weights are. Treat int8w as at the floor, not comfortably above it.
+- **Greedy divergence is near-ties, not damage.** The fp32 CPU reference itself leaves the GPU text at token 5 of the physics prompt; int8w follows the GPU text to token 30. On the reasoning prompt int8w picks a different first token with 31 of 32 tokens still agreeing.
+- Run time on 4 local threads: fp32 30 min, bf16 89 min, int8w 20 min per setting.
+
+**Qwen3-30B-A3B**, layout 0-12,12-24,24-36,36-48, three cuts: running (settings bf16, int8w and Q8_0 numerics, each with fp32 and bf16 wires; QA against the canonical answers, since no same-model GPU reference exists for this checkpoint). Results are added here when the run finishes.
 
 ## Research tooling
 

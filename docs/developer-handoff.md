@@ -95,16 +95,48 @@ One hop per token instead of three changes decode speed by only 1–2%. Two stag
 
 **Qwen3-30B-A3B MoE profile:** int8w decode is 7.8 ms per layer at a 512-token context. Experts take 65% of that, attention 30%, and the router 1%. The packed int8 kernel is compute-bound. llama.cpp Q8_0 is both more accurate and about 1.3 times faster, but no setting passes the fp32 top-1 floor, bf16 included.
 
+## Milestone: one model on four CPU Basic Spaces behind one OllaBridge streaming API (December 6, local)
+
+The milestone is one complete Hugging Face model across four CPU Basic Spaces, served through one OpenAI-compatible streaming API for OllaBridge Cloud. All work below was local; the Spaces stayed paused. Details: [pipeline.md](pipeline.md#decode-path-gate-v2-deployment-cuts-only-both-wire-formats-task-qa-december-6-local).
+
+**1. Decode-path quality gate v2: done for Qwen3-14B, Qwen3-30B-A3B running.**
+- Identical tokens go to fp32, bf16 and int8 one token at a time through the production KV-cache path, with the fp32 reference on the same path and the memory-bounded loader.
+- Activations are cast only at the three deployment cuts. The old gate rounded at every 2-layer slice: 23 boundaries for Qwen3-30B-A3B, whose prefill-path int8w result was 97.26% against the 98% floor.
+- fp32 and bf16 wires are compared; logit metrics and teacher-forced task QA are reported against the same-model GPU reference. The floor is unchanged: top-1 ≥ 98%, KL ≤ 0.005.
+
+| Qwen3-14B, three cuts | Top-1 | KL | QA (24) | QA identical to GPU text |
+|---|---|---|---|---|
+| bf16 | 98.96% | 0.0005 | 24 | 24 |
+| int8w, fp32 wire | 97.98% | 0.0021 | 24 | 24 |
+| **int8w, bf16 wire** | **98.01%** | **0.0020** | **24** | **24** |
+
+Qwen3-30B-A3B gate v2 (layout 0-12,12-24,24-36,36-48; bf16, int8w and Q8_0 numerics, each with fp32 and bf16 wires) is running; no same-model GPU reference exists for it, so its QA is scored against the canonical answers.
+
+**2. First four-Space OllaBridge milestone: Qwen3-14B int8w, bf16 between stages, layout 0-11,11-22,22-32,32-40.**
+- It passes the gate on the production decode path, by one scored position (about 0.25 points standard error). It is at the floor, not comfortably above it.
+- **Compute speed and ingress reliability are separate experiments.** The completed bf16 live run spent 2.35 s per token in CPU compute and delivered 0.40 tok/s. Removing every other cost would only raise it to about 0.43 tok/s. So the ingress was not what made bf16 slow, and int8w (projected 0.92–0.96 tok/s from measured stage compute) is the compute experiment. The ingress experiment is whether a short streamed request completes without a 429.
+
+**3. Model-free two-Space WebSocket fixture: done locally; live probe needs approval.** See [stage-transport.md](stage-transport.md#persistent-websocket-between-spaces-model-free-fixture).
+- `transport/ws.py` keeps one authenticated binary WebSocket per hop: the upgrade is signed like an HTTPS call, and every message carries a sequence number and HMAC, so replays and tampering close the connection (1008). Stages serve `/v1/ws/echo` and `/v1/ws/relay`; the relay keeps one connection to the next stage and reconnects once.
+- Through `transport/fake_ingress.py`, 20 messages cost one ingress request instead of 20. A 429 on the upgrade comes back with its Retry-After, directly and through the relay; a dropped connection is reconnected.
+- `transport/ws_probe.py` compares HTTPS and WebSocket with the same messages and records client and A-to-B latency, disconnects with connection lifetime and close code, and Retry-After. It stops on the first 429 and does not start the next mode. It refuses non-loopback hosts without `--live`.
+- The question for Hugging Face is question 5 in [hf-support-space-to-space-429.md](hf-support-space-to-space-429.md): whether authenticated persistent connections between private CPU Basic Spaces are supported, and what message rates, sizes, connection lifetimes and idle timeouts apply. Not sent yet.
+
+**4. Qwen3-30B-A3B at two threads: current int8w against the published llama.cpp Q8_0 GGUF.** Measured on the same 2 CPUs in the same session; see [pipeline.md](pipeline.md#qwen3-30b-a3b-current-int8w-against-the-published-llamacpp-q8_0-two-threads).
+- llama.cpp Q8_0: 4.80 ms per block at a short context, 5.09 ms at 512 tokens. Pipeline int8w: 6.59 and 6.44 ms per layer. llama.cpp is 1.27–1.37 times faster.
+- **Projections, not measured on Spaces:** 2.3–2.6 tok/s on four Spaces for current int8w, 3.7–4.5 tok/s with llama.cpp Q8_0 kernels in the pipeline (not built).
+- The reported 15.14 tok/s for four Raspberry Pi 5 boards with tuned Distributed Llama is not verified here and not comparable: it splits every layer across the boards (tensor parallel), runs over a LAN, and uses 4-bit weights, which failed this gate.
+- `tools/research/gguf_truncate.py` cuts a published GGUF to its first N blocks with HTTP range requests, so per-block cost can be timed without the full 32.5 GB file.
+
 ## Next milestone
 
-1. **Choose the quality target for Qwen3-30B-A3B.** For example: within 1 point of bf16 top-1 with KL ≤ 0.005, or the GPU reference's QA set. Under the fp32 floor, no CPU setting of it qualifies. Under a bf16-relative floor, Q8_0 (0.78 points below bf16) is the candidate.
-2. **With approval, one live retest of the ingress:**
-   - Configuration: Qwen3-14B int8w on four Spaces (`deploy.py configure --ranges 0-11,11-22,22-32,32-40 --quant int8w --wire bf16`), or on two Spaces (`--ranges 0-20,20-40`) to use a third of the calls.
-   - Protocol: one readiness check, then one short streamed request; stop on the first 429, then pause every Space.
-   - The stages now honor `Retry-After`, so a 429 ends the request cleanly.
-3. **Send the support question,** or design a transport that does not pass through the Space ingress for every token.
-4. **Faster and more accurate MoE kernels:** llama.cpp Q8_0 carried over the stage transport (RPC or ggml bindings). It beats int8w on both speed and the decode-path gate.
-5. **Small memory saving:** keep the embedding in bf16 on int8w first stages, saving 1.5 GB on Qwen3-14B stage 0.
+1. **With approval, the first live four-Space OllaBridge test** of Qwen3-14B int8w:
+   - Deploy the current code: `python3 spaces/pipeline/deploy.py up --apply` (the Spaces still run the code from before the 429 cooldown).
+   - Configure: `python3 spaces/pipeline/deploy.py configure --owner ruslanmv --prefix cpu-shard-pipe --model Qwen/Qwen3-14B --revision 40c069824f4251a91eefaf281ebe4c544efd3e18 --ranges 0-11,11-22,22-32,32-40 --dtype f32 --quant int8w --wire bf16 --threads 2`.
+   - Protocol: one readiness check, then one short streamed request through the OllaBridge verifier; stop on the first 429, then pause every Space. Record TTFT, decode rate and per-stage memory as the compute result, and any 429 with Retry-After as the ingress result.
+2. **Send the support question** (questions 1–6). If Hugging Face confirms persistent connections, run the WebSocket probe with approval on two model-free Spaces: 60 messages per mode at 2 per second, HTTPS then WebSocket, stop on a 429, then pause.
+3. **Advance the fastest configuration that passes the gate.** Today that is Qwen3-14B int8w. Qwen3-30B-A3B replaces it only if a quantized setting passes gate v2 (or the operator adopts a bf16-relative target); then llama.cpp Q8_0 kernels in the pipeline are the faster path.
+4. **Small memory saving:** keep the embedding in bf16 on int8w first stages, saving 1.5 GB on Qwen3-14B stage 0.
 
 ## First change for the Spaces target (original plan)
 
