@@ -209,9 +209,9 @@ The table below is an estimate from those per-Space rates, not a measurement.
 | Model class | Example | Int8 weights | Spaces | Expected decode | Verdict |
 |---|---|---|---|---|---|
 | Dense, up to about 8B | Qwen3-4B, Llama-3.1-8B | 4–9 GB | 1 | 2–4 tok/s | Do not shard. Run one replica per Space. |
-| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1 tok/s | Fits only when split, but too slow to be interactive. bf16 on four Spaces measured 0.40 tok/s (see above) |
+| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1.1 tok/s projected (int8w, passes the floor) | Fits only when split, but too slow to be interactive. bf16 on four Spaces measured 0.40 tok/s (see above) |
 | Dense, 32B | Qwen3-32B | about 34 GB | 3–4 | about 0.4 tok/s | Not worth it |
-| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 1.2–1.4 tok/s projected** (revised from 2–3) | **Best candidate**; execution now implemented |
+| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 2.4–2.6 tok/s projected** from measured per-layer costs | **Best candidate**; execution implemented, int8w quality equals bf16 |
 | Mixture of experts, about 3.6B active | gpt-oss-20b (21B total) | about 13 GB (MXFP4) | 1–2 | about 3 tok/s | Borderline: may fit one Space with a short context |
 
 Splitting fits Qwen3-30B-A3B best:
@@ -234,12 +234,60 @@ Splitting fits Qwen3-30B-A3B best:
 
 Int8 quantization now works in blocks of 8,192 rows, so the 151,936-row output head no longer needs several full fp32 copies. For Qwen3-30B-A3B int8w, a quarter of the weights is about 7.6 GB, and loading adds about one bf16 layer (about 1.2 GB), within a Space's 16 GB.
 
-**Revised speed projection for Qwen3-30B-A3B, not a measurement.**
-- **Local microbenchmark** (2 threads, the real layer shapes: hidden 2048, 128 experts, top 8, expert width 768): one int8w decoder layer decodes in 6.1 ms, 5.0 ms of it in the experts. The int8 output head takes 28.6 ms.
-- **Calibration.** The same method extrapolates one Qwen3-14B bf16 layer to 1.0 s per token, against 2.35 s measured on four Spaces, so Spaces are about 2.2 times slower than this machine.
-- **Result.** That gives about 0.7 s of compute per token across four Spaces, or **about 1.2–1.4 tok/s** after three network hops: below the 2–3 tok/s hypothesis, and not interactive.
-- **Bottleneck.** The experts run memory-bound in the per-expert PyTorch path. bf16 and int8w decode at the same speed, so the int8 kernel brings no gain at these small shapes.
-- **Next options.** Faster expert kernels, for example GGUF MoE kernels through llama.cpp RPC over the stage transport, or fewer stages: two or three Spaces at about 4-bit, if quality holds. Measure before deploying.
+### Qwen3-30B-A3B and Qwen3-14B int8w: local measurements (December 6)
+
+These were measured locally, without Spaces. Records: [`quality-qwen3-30b-a3b.json`](../results/pipeline/quality-qwen3-30b-a3b.json), [`quality-qwen3-14b.json`](../results/pipeline/quality-qwen3-14b.json), [`projection-qwen3-30b-a3b-and-14b.json`](../results/pipeline/projection-qwen3-30b-a3b-and-14b.json).
+
+**Quality on the real checkpoints.** `pipeline.quality --repo` streams a checkpoint from the Hub two layers at a time and deletes shards once no later slice needs them, so the 61 GB Qwen3-30B-A3B ran on a machine with 15 GB of RAM and 30 GB of free disk. Corpus: 6 × 512 tokens of WikiText-2, against the fp32 pipeline.
+
+| Model | Setting | Perplexity | Top-1 vs fp32 | Mean KL | Floor (98%, 0.005) |
+|---|---|---|---|---|---|
+| Qwen3-30B-A3B-Instruct-2507 `0d7cf23` | fp32 | 8.0705 | 100% | 0 | reference |
+| | bf16 | 8.0901 | 97.33% | 0.0020 | top-1 misses |
+| | **int8w, bf16 between stages** | 8.1152 | **97.26%** | **0.0031** | top-1 misses, by as much as bf16 |
+| | int4 g64, int8 head | 8.6490 | 89.33% | 0.0584 | fails |
+| Qwen3-14B `40c0698` | fp32 | 11.0896 | 100% | 0 | reference |
+| | bf16 | 11.1120 | 98.79% | 0.00048 | passes |
+| | **int8w, bf16 between stages** | 11.1118 | **98.17%** | **0.0016** | **passes** |
+
+- **Qwen3-30B-A3B.** The MoE model is more sensitive to precision than the dense models: bf16 itself reaches only 97.3% top-1 against fp32, probably because small differences change which experts the router picks.
+  - int8w is within 0.07 points of bf16, the precision of the GPU reference, and its KL is within the floor.
+  - The fp32 floor does not fit this model. Judge it against bf16, or with the QA set against the GPU reference, before a live run.
+  - Naive int4 fails. llama.cpp Q4_K_M also failed on the 4B model (92.2%), so a 4-bit two-Space deployment is unlikely to pass.
+- **Qwen3-14B.** int8w passes the floor, so the two-Space option is valid on quality.
+
+**Speed.** All local measurements emulated a Space (oneDNN capped at Ice Lake instructions, 2 threads on 2 CPUs). Each code path was calibrated against a live measurement:
+
+| Code path | Local | Space | Space / local |
+|---|---|---|---|
+| pipeline int8w | 4B stage 1: 92 ms | 101 ms | about 1.0 |
+| pipeline bf16 | 14B, 10 layers: 328 ms | 489 ms | 1.5 |
+| llama.cpp Q8_0 | 4B: 2.96 tok/s | 4.0 tok/s | 0.74 (faster on a Space) |
+
+The earlier projection of 1.2–1.4 tok/s used the bf16 factor and an AMX-accelerated machine, so it was too pessimistic for int8w.
+
+Per-layer costs come from truncated real checkpoints: layers 0–6 and 0–3 with the embedding and head (`tools/research/truncate_checkpoint.py`).
+
+| Qwen3-30B-A3B | Per layer | Fixed (head) | Space projection |
+|---|---|---|---|
+| pipeline int8w, 4 Spaces | 6.4 ms | 28 ms | 336 ms compute + 71 ms transport → **about 2.4 tok/s** |
+| pipeline int8w, 3 Spaces (10.5 GB each) | 6.4 ms | 28 ms | **about 2.6 tok/s** |
+| llama.cpp Q8_0 over 4 Spaces (not implemented) | 5.0 ms local, 3.7 ms Space | 25 ms | about 3.7 tok/s |
+| llama.cpp Q4_K_M over 2 Spaces (not implemented; quality likely fails) | 3.2 ms local | 20 ms | about 6.5 tok/s |
+
+| Qwen3-14B | Projection |
+|---|---|
+| bf16, 4 Spaces (measured live) | 0.40 tok/s |
+| **int8w, 2 Spaces** (20 ms per layer, one hop per token) | **about 1.1 tok/s** |
+
+- **Expert path.** Alternatives for the experts were all within 4–5 ms per MoE layer: bf16, packed int8, fp32 at about 22 GB/s (this machine's bandwidth limit on 2 threads). Gathering the experts into one batched matmul was 5 times slower. The per-expert loop is close to the hardware limit, so the remaining speedup is in llama.cpp's kernels: about 1.3 times faster per layer at Q8_0 on a Space.
+- **Memory.** A quarter of Qwen3-30B-A3B in int8w is about 7.9 GB per Space. Loading it streamed and bounded stayed at 6 GB peak RSS for two fp32 layers.
+- **Allocator.** Loading many slices in one process needs glibc's mmap threshold fixed at 1 MiB. Otherwise freed expert buffers stay in the heap, and the quality run grew past 14 GB. `pipeline.quality` now sets it itself. One load per Space process is not affected (at most 0.14 GB difference).
+
+**What this changes:**
+- Qwen3-30B-A3B int8w on three or four Spaces is projected at 2.4–2.6 tok/s. That is the original 2–3 tok/s hypothesis, now with measured per-layer costs; it is still a projection until a live run.
+- Its quality equals bf16 but misses the fp32 top-1 floor, as bf16 does.
+- Qwen3-14B int8w on two Spaces passes the floor and would make one Space-to-Space call per token. That is the cheapest next live test of the ingress limit.
 
 ## Research tooling
 

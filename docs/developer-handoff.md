@@ -55,15 +55,18 @@ After that first request, the Hugging Face ingress answered Space-to-Space calls
 3. Use fewer hops per token: Qwen3-14B int8w (about 15 GB) on two Spaces makes one Space-to-Space call per token instead of three.
 4. Use a transport that does not pass through the Space ingress for every token.
 
-## Next milestone: Qwen3-30B-A3B
+## Local research, December 6: Qwen3-30B-A3B and Qwen3-14B int8w
 
-Mixture-of-experts execution and memory-bounded loading are implemented and tested locally; see [pipeline.md](pipeline.md#which-models-are-worth-splitting-across-spaces).
-- **Projection.** A local microbenchmark, calibrated against the 14B Space run, projects about 1.2–1.4 tok/s for int8w on four Spaces, below the 2–3 tok/s hypothesis.
-- **Before deploying:**
-  1. Pass the quality floor with `pipeline.quality` on the real checkpoint. This needs about 61 GB of bf16 weights on local disk; it can run one stage at a time.
-  2. Measure one real stage's load peak and decode time locally.
-  3. Decide whether to try faster expert kernels first: llama.cpp MoE kernels over the stage transport, or about 4-bit on fewer Spaces.
-- **Live run.** It needs the `STAGE_NEXT_HF_TOKEN` fix and the operator's approval.
+All measured locally; no Space was used. Details: [pipeline.md](pipeline.md#qwen3-30b-a3b-and-qwen3-14b-int8w-local-measurements-december-6).
+- **Qwen3-30B-A3B quality** (streamed through `pipeline.quality --repo`): int8w with bf16 between stages reaches top-1 97.26% and KL 0.0031 against fp32. bf16 itself reaches 97.33%, so int8w equals bf16; neither meets the fp32 top-1 floor. int4 fails (89.3%).
+- **Qwen3-30B-A3B speed:** 6.4 ms per int8w layer on real weights, Space-equivalent. That projects about 2.4 tok/s on four Spaces and 2.6 on three. llama.cpp kernels would be about 1.3 times faster per layer at Q8_0, if carried over the stage transport.
+- **Qwen3-14B int8w** passes the floor (98.17%, 0.0016). On two Spaces it is projected at about 1.1 tok/s, with one Space-to-Space call per token.
+
+## Next milestone
+
+1. **With approval, the cheapest live test of the ingress limit:** Qwen3-14B int8w on two Spaces (`deploy.py configure --ranges 0-20,20-40 --quant int8w --wire bf16`). It makes one call between Spaces per token instead of three.
+2. **Before a live Qwen3-30B-A3B run:** agree on its quality target, against bf16 or the GPU reference's QA rather than fp32. Run the ZeroGPU reference for it. If the ingress allows it, deploy int8w on three Spaces (10.5 GB each) or four.
+3. **Faster expert kernels:** llama.cpp RPC over the stage transport would give about 1.3 times faster MoE layers at Q8_0. Measure before building.
 
 ## First change for the Spaces target (original plan)
 
