@@ -75,7 +75,19 @@ def sample(logits, options, position):
     return torch.multinomial(probs, 1, generator=generator).squeeze(-1)
 
 
+DEFAULT_COOLDOWN_S = 30.0   # a 429 without Retry-After
+MAX_COOLDOWN_S = 3600.0
+
+
 class StageRuntime:
+    """One stage's compute and its link to the next stage.
+
+    A 429 from the next stage (the Hugging Face ingress answers Space-to-Space
+    calls with one) starts a cooldown for that hop: until Retry-After has passed,
+    forward and chain calls fail at once with RouteError(429, retry_after=remaining)
+    instead of sending another request, and the previous stage cools down in turn.
+    """
+
     def __init__(self, stage, manifest, next_url=None, next_key=None, next_cafile=None,
                  next_timeout=120.0, next_hf_token=None, max_sessions=16, wire_dtype="f32"):
         self.stage, self.manifest = stage, manifest
@@ -89,6 +101,9 @@ class StageRuntime:
         self.instance = uuid.uuid4().hex[:16]
         self.settings = {}
         self.next = None
+        self.cooldown_until, self.cooldown_reason = 0.0, ""
+        self.limited = 0     # 429 answers received from the next stage
+        self.suppressed = 0  # calls not sent because of a cooldown
         if not self.last:
             if not next_url:
                 raise ValueError(f"stage {self.index} of {self.count} needs a next stage URL")
@@ -103,6 +118,28 @@ class StageRuntime:
             client = StageClient(n["url"], n["key"], timeout=n["timeout"], cafile=n["cafile"], hf_token=n["hf_token"])
             self.local.client = client
         return client
+
+    def cooldown_remaining(self):
+        """Seconds until the next stage may be called again; 0 when not cooling down."""
+        return max(self.cooldown_until - time.monotonic(), 0.0)
+
+    def _check_cooldown(self):
+        remaining = self.cooldown_remaining()
+        if remaining > 0:
+            self.suppressed += 1
+            raise RouteError(429, f"stage {self.index + 1} rate-limited, not called for {remaining:.0f} s: "
+                                  f"{self.cooldown_reason}", retry_after=remaining)
+
+    def _rate_limited(self, error):
+        """Start (or extend) the cooldown for a 429 from the next stage; return the RouteError to raise."""
+        wait = error.retry_after if error.retry_after is not None else DEFAULT_COOLDOWN_S
+        wait = min(max(wait, 1.0), MAX_COOLDOWN_S)
+        with self.lock:
+            self.limited += 1
+            self.cooldown_until = max(self.cooldown_until, time.monotonic() + wait)
+            self.cooldown_reason = error.detail[:200]
+        return RouteError(429, f"stage {self.index + 1} rate-limited: {error.detail[:200]}",
+                          retry_after=self.cooldown_remaining())
 
     def routes(self):
         return {"/v1/forward": self.forward_route, "/v1/chain": self.chain_route}
@@ -134,6 +171,7 @@ class StageRuntime:
         budget = float((header.get("options") or {}).get("budget_s") or 0) or None
         chain = [self.describe()]
         if self.next:
+            self._check_cooldown()
             n = self.next
             remaining = n["timeout"] if budget is None else max(budget - (time.monotonic() - started) - 0.25, 0.5)
             client = StageClient(n["url"], n["key"], timeout=min(n["timeout"], remaining), cafile=n["cafile"],
@@ -141,6 +179,10 @@ class StageRuntime:
             try:
                 options = {"budget_s": remaining} if budget is not None else {}
                 downstream, _, _ = client.chain(wire.encode(b"", "u8", [0], stage=self.index + 1, options=options))
+            except StageError as error:
+                if error.status == 429:
+                    raise self._rate_limited(error) from error
+                raise
             finally:
                 client.close()
             chain += downstream["options"]["chain"]
@@ -150,6 +192,8 @@ class StageRuntime:
 
     def step(self, session, position, x, options):
         """Run this stage and everything after it. Returns wire.encode arguments."""
+        if self.next:
+            self._check_cooldown()  # before compute, so a rate-limited hop costs nothing
         started = time.perf_counter()
         with self.lock:
             cache = self.sessions.get(session)
@@ -192,6 +236,8 @@ class StageRuntime:
         except StageError as error:
             if error.status == 409:
                 raise RouteError(409, error.detail) from error
+            if error.status == 429:
+                raise self._rate_limited(error) from error
             raise RouteError(502, f"stage {self.index + 1} failed: {error}") from error
         except (OSError, TimeoutError) as error:
             self.client().close()
@@ -268,6 +314,14 @@ class StageUnavailable(RuntimeError):
     pass
 
 
+class RateLimited(StageUnavailable):
+    """A hop is cooling down after a 429. Not retried: the caller gets 503 with retry_after."""
+
+    def __init__(self, message, retry_after):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class ReplayMismatch(RuntimeError):
     """A replayed call returned different tokens than the original call."""
 
@@ -317,6 +371,8 @@ class Coordinator:
         except RouteError as error:
             if error.status == 409 and "session-lost" in str(error):
                 raise SessionLost(str(error)) from error
+            if error.status == 429:
+                raise RateLimited(str(error), error.retry_after or DEFAULT_COOLDOWN_S) from error
             if error.status in (502, 504):
                 raise StageUnavailable(str(error)) from error
             raise
@@ -337,12 +393,13 @@ class Coordinator:
     def _recover(self, error, replays, emitted):
         """Count a replay; wait for the chain if a stage is down. Raises when out of replays.
 
+        A rate-limited hop fails the request at once, streaming or not.
         A request that has emitted nothing fails at once when a stage is unavailable,
         so a new request gets a bounded 503 instead of waiting for the chain. A request
         that is already streaming waits up to unavailable_seconds and then replays.
         """
-        if isinstance(error, StageUnavailable) and not emitted:
-            raise error
+        if isinstance(error, RateLimited) or (isinstance(error, StageUnavailable) and not emitted):
+            raise error  # a cooldown outlasts any replay; waiting would only hold the client
         self.replays += 1
         if replays > self.max_replays:
             raise error
@@ -457,6 +514,10 @@ class Coordinator:
             try:
                 self.runtime.chain()
                 return
+            except RouteError as error:
+                if error.status != 429:
+                    raise StageUnavailable(f"pipeline unavailable: {error}") from error
+                raise RateLimited(str(error), error.retry_after or DEFAULT_COOLDOWN_S) from error
             except Exception as error:  # noqa: BLE001
                 if time.monotonic() + delay > deadline:
                     raise StageUnavailable(f"pipeline unavailable: {error}") from error

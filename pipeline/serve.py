@@ -14,6 +14,7 @@ import http.server
 import itertools
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import socket
@@ -23,7 +24,7 @@ import uuid
 
 import torch
 
-from pipeline.runtime import (Coordinator, ReplayMismatch, SessionLost, StageRuntime, StageUnavailable,
+from pipeline.runtime import (Coordinator, RateLimited, ReplayMismatch, SessionLost, StageRuntime, StageUnavailable,
                               verify_chain)
 from pipeline.runtime_stage import load_from_hub, load_stage
 from transport.server import Config, RouteError, serve as serve_transport
@@ -85,13 +86,22 @@ class Text:
         return new
 
 
+def retry_seconds(error, default=30):
+    """Whole seconds for a Retry-After header: the error's own cooldown if it has one."""
+    retry = getattr(error, "retry_after", None)
+    return max(1, math.ceil(retry)) if retry else default
+
+
 def error_body(error):
     """HTTP status and OpenAI-style error object for a failed generation."""
     message = str(error)[:300]
     if isinstance(error, (StageUnavailable, SessionLost)):
         if not message.startswith("pipeline unavailable"):
             message = f"pipeline unavailable: {message}"
-        return 503, {"message": message, "type": "pipeline_unavailable"}
+        body = {"message": message, "type": "pipeline_unavailable"}
+        if isinstance(error, RateLimited):
+            body["code"], body["retry_after"] = "upstream_rate_limited", retry_seconds(error)
+        return 503, body
     if isinstance(error, ReplayMismatch):
         return 502, {"message": f"pipeline state could not be restored exactly: {message}",
                      "type": "pipeline_inconsistent"}
@@ -261,10 +271,15 @@ class Api:
         with self.ready_lock:
             self.ready_cache = (float("-inf"), False, None)
 
+    def retry_after(self):
+        """Seconds a client should wait while unavailable: a hop's remaining cooldown, else 30."""
+        remaining = getattr(self.coordinator.runtime, "cooldown_remaining", lambda: 0.0)()
+        return max(1, math.ceil(remaining)) if remaining > 0 else 30
+
     def unavailable_error(self, detail):
         problems = (detail or {}).get("problems") or ["pipeline not ready"]
         return RequestError(503, "pipeline unavailable: " + "; ".join(problems)[:300], "pipeline_unavailable",
-                            retry_after=30)
+                            retry_after=self.retry_after())
 
 
 class ApiHandler(http.server.BaseHTTPRequestHandler):
@@ -291,7 +306,7 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
         status, body = error_body(error)
         if status == 503:
             self.server.api.mark_unavailable()
-        return self._json(status, {"error": body}, 30 if status == 503 else None)
+        return self._json(status, {"error": body}, retry_seconds(error) if status == 503 else None)
 
     def _authorized(self):
         api = self.server.api
@@ -306,7 +321,7 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
         if self.path in ("/health", "/healthz"):
             ready, detail = api.readiness()
             return self._json(200 if ready else 503, {"status": "ok" if ready else "unavailable"},
-                              None if ready else 30)
+                              None if ready else api.retry_after())
         if self.path == "/v1/models":
             if not self._authorized():
                 return
@@ -319,7 +334,12 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
             if not self._authorized():
                 return
             ready, detail = api.readiness()
+            runtime = api.coordinator.runtime
+            cooldown = {"remaining_s": round(runtime.cooldown_remaining(), 1), "reason": runtime.cooldown_reason,
+                        "limited": runtime.limited, "suppressed": runtime.suppressed} \
+                if hasattr(runtime, "cooldown_remaining") else None
             return self._json(200, {"ready": ready, **(detail or {}), "replays": api.coordinator.replays,
+                                    "next_hop_cooldown": cooldown,
                                     "limits": {"max_context": api.max_context, "max_tokens": api.max_tokens,
                                                "max_concurrent": api.max_concurrent, "max_body": api.max_body}})
         self._json(404, {"error": {"message": "not found"}})

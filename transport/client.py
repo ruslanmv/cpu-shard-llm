@@ -1,5 +1,6 @@
 """Persistent HTTPS client for stage endpoints. Standard library only."""
 
+import email.utils
 import http.client
 import json
 import re
@@ -25,14 +26,45 @@ def error_detail(data, headers=None):
         title = " ".join(match.group(1).split()) if match else "HTML error page"
         retry = headers.get("Retry-After") if headers is not None else None
         return f"ingress page: {title}" + (f"; Retry-After {retry}" if retry else "")
+    if text.startswith('{"error":'):  # a stage's own JSON error: keep only the message
+        try:
+            message = json.loads(text)["error"]
+        except ValueError:
+            message = None
+        if isinstance(message, str):
+            return message[:500]
     return text[:500]
 
 
+def parse_retry_after(value, now=None):
+    """Seconds to wait from a Retry-After header (delta-seconds or HTTP-date); None if absent or invalid."""
+    if value is None:
+        return None
+    value = str(value).strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    return max(when.timestamp() - (time.time() if now is None else now), 0.0)
+
+
 class StageError(RuntimeError):
-    def __init__(self, status, detail):
+    """A non-200 answer from a stage. retry_after is the parsed Retry-After header in seconds, if any."""
+
+    def __init__(self, status, detail, retry_after=None):
         super().__init__(f"HTTP {status}: {detail}")
         self.status = status
         self.detail = detail
+        self.retry_after = retry_after
+
+    @classmethod
+    def from_response(cls, status, headers, data):
+        retry = parse_retry_after(headers.get("Retry-After")) if headers is not None else None
+        return cls(status, error_detail(data, headers), retry)
 
 
 class StageClient:
@@ -131,7 +163,7 @@ class StageClient:
     def _expect_frame(self, path, frame):
         status, headers, data, elapsed = self.request("POST", path, frame)
         if status != 200:
-            raise StageError(status, error_detail(data, headers))
+            raise StageError.from_response(status, headers, data)
         header, payload = wire.decode(data)
         timing = {"client_ms": elapsed}
         for name, field in (("X-Stage-Instance", "instance"), ("X-Stage-Next-Instance", "next_instance")):
@@ -157,7 +189,7 @@ class StageClient:
     def info(self):
         status, headers, data, _ = self.request("GET", "/v1/info")
         if status != 200:
-            raise StageError(status, error_detail(data, headers))
+            raise StageError.from_response(status, headers, data)
         return json.loads(data)
 
     def health(self):
