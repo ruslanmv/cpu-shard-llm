@@ -1,0 +1,25 @@
+{
+ "test": "capacity: Qwen/Qwen3-14B 40c069824f4251a91eefaf281ebe4c544efd3e18, bf16, four CPU Basic Spaces",
+ "date": "2026-12-06",
+ "layout": "0-11,11-22,22-32,32-40",
+ "weights_bf16_gb": 29.5,
+ "space_memory_limit_gb": 16.0,
+ "outcome": "not completed: every Space-to-Space request was answered HTTP 429 by the Hugging Face ingress",
+ "observed": {
+  "stages_loaded": "stages 2 and 3 logged 'serving' at 04:29 UTC; stage 1 and the coordinator started",
+  "stage3": {
+   "layers": [
+    32,
+    40
+   ],
+   "dtype": "bf16",
+   "rss_gb": 7.28,
+   "peak_rss_gb": 10.11,
+   "cgroup_peak_gb": 10.51,
+   "cgroup_limit_gb": 16.0
+  },
+  "429": "pipe-0 -> pipe-1 /v1/chain returned an HF HTML 429 page from 04:30 to 04:57 UTC, through a restart of pipe-0; pipe-2 -> pipe-3 also failed. The same endpoints answered requests from outside Hugging Face normally (401 to an unsigned request)."
+ },
+ "next": "store a read token as the STAGE_NEXT_HF_TOKEN Space secret so Space-to-Space requests are authenticated, then rerun tools/research/matrix/qwen3-14b.txt",
+ "gpu_reference": "results/pipeline/reference-zerogpu-qwen3-14b-bf16.json"
+}

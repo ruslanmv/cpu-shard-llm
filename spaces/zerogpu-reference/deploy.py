@@ -2,6 +2,7 @@
 """Create the ZeroGPU reference Space, run its benchmark, and save the report.
 
     python3 spaces/zerogpu-reference/deploy.py up --owner ACCOUNT --apply
+    python3 spaces/zerogpu-reference/deploy.py model --owner ACCOUNT --model Qwen/Qwen3-14B --revision SHA --no-thinking --apply
     python3 spaces/zerogpu-reference/deploy.py measure --owner ACCOUNT --output results/pipeline/reference-zerogpu.json
     python3 spaces/zerogpu-reference/deploy.py pause --owner ACCOUNT --apply
 
@@ -45,11 +46,15 @@ def call(host, api, data, token, timeout=900):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("up", "measure", "chat", "pause"))
+    parser.add_argument("action", choices=("up", "model", "measure", "chat", "pause"))
     parser.add_argument("--owner", required=True)
     parser.add_argument("--name", default="cpu-shard-gpu-ref")
     parser.add_argument("--hardware", default="zero-a10g")
     parser.add_argument("--chats", type=int, default=5, help="end-to-end requests for `chat`")
+    parser.add_argument("--model", help="for `model`: Hub repo to load, e.g. Qwen/Qwen3-14B")
+    parser.add_argument("--revision", help="for `model`: pinned revision")
+    parser.add_argument("--dtype", default="bfloat16")
+    parser.add_argument("--no-thinking", action="store_true", help="for `model`: chat template enable_thinking=False")
     parser.add_argument("--output")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
@@ -74,7 +79,7 @@ def main(argv=None):
             Path(args.output).write_text(text)
         print(text[:1500])
         return 0
-    print(args.action, repo, args.hardware if args.action == "up" else "")
+    print(args.action, repo, args.hardware if args.action == "up" else (args.model or ""), args.revision or "")
     if not args.apply:
         print("dry run; add --apply")
         return 0
@@ -86,6 +91,14 @@ def main(argv=None):
             api.create_repo(repo, repo_type="space", space_sdk="gradio", space_hardware=args.hardware)
         api.create_commit(repo, [CommitOperationAdd(t, str(ROOT / s)) for t, s in FILES.items()],
                           repo_type="space", commit_message="Deploy cpu-shard-llm GPU reference")
+    elif args.action == "model":
+        if not (args.model and args.revision):
+            parser.error("model needs --model and --revision")
+        variables = {"REF_MODEL": args.model, "REF_REVISION": args.revision, "REF_DTYPE": args.dtype,
+                     "REF_CHAT_TEMPLATE_KWARGS": json.dumps({"enable_thinking": False}) if args.no_thinking else "{}"}
+        for name, value in variables.items():
+            api.add_space_variable(repo, name, value)
+        api.restart_space(repo)
     else:
         api.pause_space(repo)
     print("done:", args.action, repo)

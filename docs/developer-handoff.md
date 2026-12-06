@@ -41,6 +41,9 @@ Research tooling for later sessions is in `tools/research/`, `tools/mcp/server.p
 
 **Next milestones:**
 1. A capacity test with Qwen3-14B in bf16 and a short context. Its weights exceed one Space's 16 GB limit, so four Spaces must hold it.
+   - **Attempt 1 (December 6):** the stages loaded; stage 3 holds layers 32–40 plus the head at 7.3 GB, with a 10.1 GB peak. But every Space-to-Space request was answered with HTTP 429 by the Hugging Face ingress ([`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json)).
+   - **Next:** store a read token as the `STAGE_NEXT_HF_TOKEN` secret on the Spaces (`deploy.py up` does this when the variable is set), then rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt).
+   - **GPU reference** (ZeroGPU, bf16, thinking off): 23.9 tok/s, 46 ms TTFT, QA 24/24 ([`reference-zerogpu-qwen3-14b-bf16.json`](../results/pipeline/reference-zerogpu-qwen3-14b-bf16.json)).
 2. Qwen3-30B-A3B, once mixture-of-experts execution and memory-bounded weight loading exist. Its projected 2–3 tok/s is a hypothesis for that benchmark.
 
 ## First change for the Spaces target (original plan)
