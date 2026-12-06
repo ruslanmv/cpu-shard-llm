@@ -8,6 +8,7 @@ measured negative result; it loses too much quality on Qwen3 (see results).
 """
 
 import re
+from pathlib import Path
 
 import torch
 
@@ -129,7 +130,7 @@ class Bf16StoredLinear(nn.Module):
 def native_bf16():
     """True if this CPU has AVX-512 BF16 or AMX."""
     try:
-        flags = open("/proc/cpuinfo").read()
+        flags = Path("/proc/cpuinfo").read_text()
     except OSError:
         return False
     return " avx512_bf16" in flags or " amx_bf16" in flags

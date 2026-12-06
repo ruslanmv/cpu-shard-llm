@@ -11,6 +11,7 @@ by pipeline.split, downloaded at start) with STAGE_INDEX and STAGE_REPO_REVISION
 import argparse
 import hmac
 import http.server
+import itertools
 import json
 import logging
 import os
@@ -22,7 +23,7 @@ import uuid
 
 import torch
 
-from pipeline.runtime import Coordinator, SessionLost, StageRuntime
+from pipeline.runtime import Coordinator, ReplayMismatch, SessionLost, StageRuntime, StageUnavailable
 from pipeline.runtime_stage import load_from_hub, load_stage
 from transport.server import Config, RouteError, serve as serve_transport
 
@@ -83,13 +84,28 @@ class Text:
         return new
 
 
+def error_body(error):
+    """HTTP status and OpenAI-style error object for a failed generation."""
+    message = str(error)[:300]
+    if isinstance(error, (StageUnavailable, SessionLost)):
+        if not message.startswith("pipeline unavailable"):
+            message = f"pipeline unavailable: {message}"
+        return 503, {"message": message, "type": "pipeline_unavailable"}
+    if isinstance(error, ReplayMismatch):
+        return 502, {"message": f"pipeline state could not be restored exactly: {message}",
+                     "type": "pipeline_inconsistent"}
+    if isinstance(error, RouteError) and 400 <= error.status < 600:
+        return error.status, {"message": message, "type": "pipeline_error"}
+    return 502, {"message": message, "type": "pipeline_error"}
+
+
 class Api:
     def __init__(self, coordinator, tokenizer, alias, api_key, expected_stages, max_tokens=1024):
         self.coordinator, self.tokenizer, self.alias = coordinator, tokenizer, alias
         self.api_key = api_key
         self.expected_stages = expected_stages
         self.max_tokens = max_tokens
-        self.draft, self.spec_k = None, 4
+        self.draft, self.spec_k, self.spec_default = None, 4, False
         self.ready_cache = (0.0, False, None)
         self.stop_ids = {t for t in (tokenizer.eos_token_id, tokenizer.pad_token_id) if t is not None}
         im_end = tokenizer.convert_tokens_to_ids("<|im_end|>")
@@ -124,6 +140,17 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _error(self, error):
+        status, body = error_body(error)
+        data = json.dumps({"error": body}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if status == 503:
+            self.send_header("Retry-After", "30")
         self.end_headers()
         self.wfile.write(data)
 
@@ -198,6 +225,27 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(f"data: {json.dumps(body)}\n\n".encode())
             self.wfile.flush()
 
+        generated = 0
+        extra = request.get("cpu_shard") or {}
+        spec_stats = {}
+        # Speculative decoding is opt-in (STAGE_SPEC_DEFAULT=on or cpu_shard.speculative=true)
+        # until the dropped connections seen in live speculative runs are explained.
+        use_draft = (api.draft is not None and options["temperature"] == 0
+                     and bool(extra.get("speculative", api.spec_default)))
+        if use_draft:
+            tokens_iter = api.coordinator.speculate(prompt, max_tokens, api.draft, k=int(extra.get("k", api.spec_k)),
+                                                    stop=api.stop_ids, on_step=steps.append, stats=spec_stats)
+        else:
+            tokens_iter = api.coordinator.generate(prompt, max_tokens, options, stop=api.stop_ids,
+                                                   on_step=steps.append)
+        # Produce the first token before answering: a failure up to here is a plain HTTP
+        # error, so a client never sees a 200 stream that carries no output.
+        try:
+            first = next(tokens_iter, None)
+        except Exception as error:  # noqa: BLE001
+            LOG.warning("generation failed before the first token: %s", error)
+            return self._error(error)
+        first_token_at = time.perf_counter()
         if stream:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -206,21 +254,8 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             chunk({"role": "assistant", "content": ""})
-        generated = 0
-        extra = request.get("cpu_shard") or {}
-        spec_stats = {}
-        use_draft = (api.draft is not None and options["temperature"] == 0
-                     and extra.get("speculative", True))
-        if use_draft:
-            tokens_iter = api.coordinator.speculate(prompt, max_tokens, api.draft, k=int(extra.get("k", api.spec_k)),
-                                                    stop=api.stop_ids, on_step=steps.append, stats=spec_stats)
-        else:
-            tokens_iter = api.coordinator.generate(prompt, max_tokens, options, stop=api.stop_ids,
-                                                   on_step=steps.append)
         try:
-            for token in tokens_iter:
-                if first_token_at is None:
-                    first_token_at = time.perf_counter()
+            for token in itertools.chain([] if first is None else [first], tokens_iter):
                 if token in api.stop_ids:
                     finish = "stop"
                     break
@@ -238,13 +273,13 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
                         chunk({"content": piece})
                 if hit:
                     break
-        except (SessionLost, RouteError, OSError, Exception) as error:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001
             LOG.warning("generation failed: %s", error)
             if stream:
                 # An interrupted stream must read as a failed request: no [DONE].
-                self.wfile.write(f"data: {json.dumps({'error': {'message': str(error)[:300]}})}\n\n".encode())
+                self.wfile.write(f"data: {json.dumps({'error': error_body(error)[1]})}\n\n".encode())
                 return
-            return self._json(502, {"error": {"message": str(error)[:300], "type": "pipeline_error"}})
+            return self._error(error)
         done = time.perf_counter()
         usage = {"prompt_tokens": len(prompt), "completion_tokens": generated,
                  "total_tokens": len(prompt) + generated}
@@ -363,7 +398,9 @@ def main(argv=None, env=os.environ):
             api.draft, _ = load_from_hub(env["STAGE_DRAFT_REPO"], env["STAGE_DRAFT_REVISION"], f"0-{config.layers}", 0,
                                          env.get("STAGE_DRAFT_DTYPE", "bf16"), env.get("STAGE_DRAFT_QUANT") or None)
             api.spec_k = int(env.get("STAGE_SPEC_K", 4))
-            LOG.info("speculative draft %s loaded, k=%d", env["STAGE_DRAFT_REPO"], api.spec_k)
+            api.spec_default = env.get("STAGE_SPEC_DEFAULT", "off").lower() in ("1", "on", "true")
+            LOG.info("speculative draft %s loaded, k=%d, on by default: %s", env["STAGE_DRAFT_REPO"], api.spec_k,
+                     api.spec_default)
         server = ApiServer((args.host, args.port), api)
         LOG.info("coordinator serving the OpenAI API on %d", args.port)
     try:
