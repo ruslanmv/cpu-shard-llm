@@ -14,9 +14,9 @@ OllaBridge ── HTTPS /v1 ──► stage 0 (embed, layers 0–a, API, coordin
 
 | File | Role |
 |---|---|
-| [`pipeline/model.py`](../pipeline/model.py) | Llama, Qwen2, Qwen3, and Mistral decoder stages in PyTorch, written to match the Hugging Face reference math. Per-session KV cache. |
+| [`pipeline/model.py`](../pipeline/model.py) | Llama, Qwen2, Qwen3, Qwen3-MoE, and Mistral decoder stages in PyTorch, written to match the Hugging Face reference math, including top-k expert routing. Per-session KV cache. |
 | [`pipeline/split.py`](../pipeline/split.py) | Splits a safetensors checkpoint into stage directories, each with only its tensors and a manifest with revision, layer range, and SHA-256. Balances by layer count, memory, or decode compute (layers plus output head). |
-| [`pipeline/runtime_stage.py`](../pipeline/runtime_stage.py) | Loads a stage from a split directory, or directly from a pinned Hub revision by downloading only the shard files it needs. Copies weights into process memory. |
+| [`pipeline/runtime_stage.py`](../pipeline/runtime_stage.py) | Loads a stage from a split directory, or directly from a pinned Hub revision by downloading only the shard files it needs. Builds the stage one module at a time: each decoder layer is read, quantized (int8w, int4), and released before the next, so peak memory stays near the final stage size. |
 | [`pipeline/quant.py`](../pipeline/quant.py) | Weight-only int8 and int4 linear layers, and bf16-stored layers that run large matmuls in fp32 on CPUs without native bf16. |
 | [`pipeline/runtime.py`](../pipeline/runtime.py) | Stage runtime (`/v1/forward`, `/v1/chain`) and the coordinator: chunked prefill, decode, replay after state loss, and greedy speculative decoding. |
 | [`pipeline/serve.py`](../pipeline/serve.py) | Process entry point. `stage` serves a middle or last stage. `coordinator` serves stage 0 plus `/v1/models`, `/v1/chat/completions` (JSON and SSE), `/v1/pipeline`, and `/health`. |
@@ -37,7 +37,7 @@ Every `/v1/forward` frame is HMAC-signed and carries the checkpoint revision **w
   - layer ranges start at 0, meet end to end with no gap or overlap, and end at the last layer;
   - the layout matches `STAGE_RANGES` (for example `0-11,11-22,22-32,32-40`), if that is set.
 
-  Otherwise those endpoints return 503 `pipeline_unavailable` with `Retry-After: 30` and the reasons, such as `3 of 4 stages answered`, `stages answered in order [0, 2, 1, 3]`, or `layers 1-4 overlap the previous stage`. A ready result is cached for 5 s, a failed one for 2 s. A request that finds a stage unavailable clears the cache. `/v1/pipeline` shows the chain, the problems, and the limits.
+  Otherwise those endpoints return 503 `pipeline_unavailable` with `Retry-After: 30` (or the remaining cooldown after a downstream 429) and the reasons, such as `3 of 4 stages answered`, `stages answered in order [0, 2, 1, 3]`, or `layers 1-4 overlap the previous stage`. A ready result is cached for 5 s, a failed one for 2 s. A request that finds a stage unavailable clears the cache. `/v1/pipeline` shows the chain, the problems, and the limits.
 - **Request limits.** Requests are validated before generation:
   - messages need a known role and string or text-part content;
   - `max_tokens` is an integer from 1 to `CPU_MESH_MAX_TOKENS`;
@@ -54,6 +54,14 @@ Every `/v1/forward` frame is HMAC-signed and carries the checkpoint revision **w
   - 503 `pipeline_unavailable` with `Retry-After: 30` when a stage stays unreachable or replays run out;
   - 502 `pipeline_inconsistent` or `pipeline_error` otherwise.
 - **Errors mid-stream.** A failure after the first token ends the SSE stream with an error event and no `[DONE]`.
+- **Downstream 429.** The Hugging Face ingress answered Space-to-Space calls with HTML 429 pages (see [Capacity](#capacity-qwen3-14b-bf16-on-four-spaces)). A stage now treats a 429 from the next stage as a cooldown for that hop, not as an outage:
+  - The cooldown lasts `Retry-After` (seconds or an HTTP date), or 30 s if the header is missing, capped at one hour.
+  - Until it ends, forward and chain calls to that hop fail at once without sending a request. The error goes back upstream as 429 with the remaining `Retry-After`, so every earlier stage stops calling too.
+  - The coordinator neither replays nor waits for the chain. Before the first token, the API answers 503 `pipeline_unavailable` with `Retry-After` set to the remaining cooldown. After it, the stream ends with an error event (`code: upstream_rate_limited`, `retry_after`) and no `[DONE]`.
+  - `/health`, `/v1/models` and readiness report the cooldown without probing the next stage. `/v1/pipeline` shows `next_hop_cooldown` with the remaining seconds, the reason, and counts of 429s received and calls held back.
+  - `transport/fake_ingress.py` reproduces this locally: a reverse proxy that answers HTML 429 once its budget is spent. `TestDownstreamRateLimit` puts it between stages 1 and 2 of a real four-stage chain. It checks the 503 before streaming, the error event after streaming starts, that no call reaches the ingress during the cooldown, the default without `Retry-After`, and recovery afterwards.
+  - Chat stats report `inter_stage_calls` per request.
+  - A draft question to Hugging Face about the Space-to-Space budget is in [hf-support-space-to-space-429.md](hf-support-space-to-space-429.md).
 - **Speculative decoding is off by default.** Enable it per request with `"cpu_shard": {"speculative": true}`, or on stage 0 with `STAGE_SPEC_DEFAULT=on` (`deploy.py configure --spec-default on`). It stays off until the dropped connections in live speculative runs are explained.
 
 ## Correctness
@@ -182,6 +190,22 @@ More stages do raise throughput under concurrent requests, because different req
 - **Best four-Space pipeline:** int8w on the measured layout with bf16 activations, at 2.2–2.5 tok/s and 6.7 tok/s aggregate at 4 concurrent requests.
 - **Against the GPU:** single-GPU bf16 decodes 10× faster than the best CPU setting and answers a short prompt in 30 ms instead of 1.4–2 s.
 
+### Capacity: Qwen3-14B bf16 on four Spaces
+
+Qwen3-14B (`40c0698`) in bf16 is about 29.5 GB of weights, almost twice one Space's 16 GB limit. On December 6, four CPU Basic Spaces loaded it with the layout 0-11, 11-22, 22-32, 32-40. Readiness verified one revision and the full layout, and the chain served a chat request through the OpenAI API ([`capacity-qwen3-14b-attempt2.json`](../results/pipeline/capacity-qwen3-14b-attempt2.json)).
+
+| Stage | Layers | Resident | Peak RSS | Load |
+|---|---|---|---|---|
+| 0 (embedding, API) | 0–11 | 7.72 GB | 10.70 GB | 53 s |
+| 1 | 11–22 | 7.16 GB | 10.69 GB | 30 s |
+| 2 | 22–32 | 6.64 GB | 9.43 GB | 28 s |
+| 3 (head) | 32–40 | 6.80 GB | 9.68 GB | 32 s |
+
+- **One measured request** (14 prompt tokens, thinking off): 30.9 s to the first token and 0.40 tok/s decode. Decode compute is 0.49–0.71 s per stage, consistent with reading all 29.5 GB of bf16 weights once per token on 2-vCPU hosts. The ZeroGPU reference reaches 23.9 tok/s.
+- **Benchmark blocked.** The benchmark could not run: after the first request, Space-to-Space calls got HTTP 429 from the Hugging Face ingress for at least 7 minutes. Readiness turned that into 503 `pipeline_unavailable` for clients, as designed.
+- **A token did not help.** Attempt 3 authenticated every Space-to-Space call with a read token (`STAGE_NEXT_HF_TOKEN`). The chain probe passed, but the first `/v1/forward` was answered 429 by the ingress and never reached stage 1. All calls between Spaces then failed for at least 9 minutes ([`capacity-qwen3-14b-attempt3.json`](../results/pipeline/capacity-qwen3-14b-attempt3.json)). On December 5 the 4B runs sustained about 7 Space-to-Space requests per second without a 429, so the limit seems to depend on accumulated traffic or on the Space, not only on request rate.
+- **Verdict.** Capacity is shown: four Spaces serve a model that no single Space can hold. A dense 14B in bf16 is far from interactive, as the model table predicted.
+
 ### Which models are worth splitting across Spaces
 
 The measurements give the rule:
@@ -193,9 +217,9 @@ The table below is an estimate from those per-Space rates, not a measurement.
 | Model class | Example | Int8 weights | Spaces | Expected decode | Verdict |
 |---|---|---|---|---|---|
 | Dense, up to about 8B | Qwen3-4B, Llama-3.1-8B | 4–9 GB | 1 | 2–4 tok/s | Do not shard. Run one replica per Space. |
-| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1 tok/s | Fits only when split, but too slow to be interactive |
+| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1.1 tok/s projected (int8w, passes the floor) | Fits only when split, but too slow to be interactive. bf16 on four Spaces measured 0.40 tok/s (see above) |
 | Dense, 32B | Qwen3-32B | about 34 GB | 3–4 | about 0.4 tok/s | Not worth it |
-| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 2–3 tok/s** | **Best candidate** |
+| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 2.4–2.6 tok/s projected** from measured per-layer costs | **Best candidate**; execution implemented, int8w quality equals bf16 |
 | Mixture of experts, about 3.6B active | gpt-oss-20b (21B total) | about 13 GB (MXFP4) | 1–2 | about 3 tok/s | Borderline: may fit one Space with a short context |
 
 Splitting fits Qwen3-30B-A3B best:
@@ -205,6 +229,149 @@ Splitting fits Qwen3-30B-A3B best:
   - Mixture-of-experts layers (router plus top-8 of 128 experts) in `pipeline/model.py`, with int8w experts.
   - Running llama.cpp's own RPC backend between Spaces through the HTTPS transport. This reuses the GGUF kernels, which were 1.6× faster here.
 - Both must first pass the quality floor locally with `pipeline.quality`.
+
+**Mixture-of-experts execution (implemented, local only).** `pipeline/model.py` runs Qwen3-MoE layers: an fp router with softmax and top-k routing, renormalized weights, dense layers listed in `mlp_only_layers`, and per-expert MLPs. Only the experts a batch selects are computed. Four stages of a tiny Qwen3-MoE checkpoint match unsharded `transformers` exactly (maximum logit difference 0.0, identical greedy tokens); this runs in CI. With int8w the router stays in the stage dtype, so quantization cannot change which experts are chosen.
+
+**Memory-bounded loading.** Stages are assembled one decoder layer at a time, and each layer's shard files are closed before the next is read. Measured peak RSS for one Qwen3-4B stage, loaded from the full checkpoint (local):
+
+| Stage, setting | Before | After | Final stage tensors |
+|---|---|---|---|
+| stage 1 of 4, int8w | 3.72 GB | 1.65 GB | 0.85 GB |
+| stage 3 of 4 (with head), int8w | 6.97 GB | 2.63 GB | 1.12 GB |
+| stage 3 of 4 (with head), bf16 | 3.76 GB | 3.25 GB | 2.23 GB |
+
+Int8 quantization now works in blocks of 8,192 rows, so the 151,936-row output head no longer needs several full fp32 copies. For Qwen3-30B-A3B int8w, a quarter of the weights is about 7.6 GB, and loading adds about one bf16 layer (about 1.2 GB), within a Space's 16 GB.
+
+### Qwen3-30B-A3B and Qwen3-14B int8w: local measurements (December 6)
+
+These were measured locally, without Spaces. Records: [`quality-qwen3-30b-a3b.json`](../results/pipeline/quality-qwen3-30b-a3b.json), [`quality-qwen3-14b.json`](../results/pipeline/quality-qwen3-14b.json), [`projection-qwen3-30b-a3b-and-14b.json`](../results/pipeline/projection-qwen3-30b-a3b-and-14b.json).
+
+**Quality on the real checkpoints.** `pipeline.quality --repo` streams a checkpoint from the Hub two layers at a time and deletes shards once no later slice needs them, so the 61 GB Qwen3-30B-A3B ran on a machine with 15 GB of RAM and 30 GB of free disk. Corpus: 6 × 512 tokens of WikiText-2, against the fp32 pipeline.
+
+| Model | Setting | Perplexity | Top-1 vs fp32 | Mean KL | Floor (98%, 0.005) |
+|---|---|---|---|---|---|
+| Qwen3-30B-A3B-Instruct-2507 `0d7cf23` | fp32 | 8.0705 | 100% | 0 | reference |
+| | bf16 | 8.0901 | 97.33% | 0.0020 | top-1 misses |
+| | **int8w, bf16 between stages** | 8.1152 | **97.26%** | **0.0031** | top-1 misses, by as much as bf16 |
+| | int4 g64, int8 head | 8.6490 | 89.33% | 0.0584 | fails |
+| Qwen3-14B `40c0698` | fp32 | 11.0896 | 100% | 0 | reference |
+| | bf16 | 11.1120 | 98.79% | 0.00048 | passes |
+| | **int8w, bf16 between stages** | 11.1118 | **98.17%** | **0.0016** | **passes** |
+
+- **Qwen3-30B-A3B.** The MoE model is more sensitive to precision than the dense models: bf16 itself reaches only 97.3% top-1 against fp32, probably because small differences change which experts the router picks.
+  - int8w is within 0.07 points of bf16, the precision of the GPU reference, and its KL is within the floor.
+  - The fp32 floor does not fit this model. Judge it against bf16, or with the QA set against the GPU reference, before a live run.
+  - Naive int4 fails. llama.cpp Q4_K_M also failed on the 4B model (92.2%), so a 4-bit two-Space deployment is unlikely to pass.
+- **Qwen3-14B.** int8w passes the floor, so the two-Space option is valid on quality.
+
+**Speed.** All local measurements emulated a Space (oneDNN capped at Ice Lake instructions, 2 threads on 2 CPUs). Each code path was calibrated against a live measurement:
+
+| Code path | Local | Space | Space / local |
+|---|---|---|---|
+| pipeline int8w | 4B stage 1: 92 ms | 101 ms | about 1.0 |
+| pipeline bf16 | 14B, 10 layers: 328 ms | 489 ms | 1.5 |
+| llama.cpp Q8_0 | 4B: 2.96 tok/s | 4.0 tok/s | 0.74 (faster on a Space) |
+
+The earlier projection of 1.2–1.4 tok/s used the bf16 factor and an AMX-accelerated machine, so it was too pessimistic for int8w.
+
+Per-layer costs come from truncated real checkpoints: layers 0–6 and 0–3 with the embedding and head (`tools/research/truncate_checkpoint.py`).
+
+| Qwen3-30B-A3B | Per layer | Fixed (head) | Space projection |
+|---|---|---|---|
+| pipeline int8w, 4 Spaces | 6.4 ms | 28 ms | 336 ms compute + 71 ms transport → **about 2.4 tok/s** |
+| pipeline int8w, 3 Spaces (10.5 GB each) | 6.4 ms | 28 ms | **about 2.6 tok/s** |
+| llama.cpp Q8_0 over 4 Spaces (not implemented) | 5.0 ms local, 3.7 ms Space | 25 ms | about 3.7 tok/s |
+| llama.cpp Q4_K_M over 2 Spaces (not implemented; quality likely fails) | 3.2 ms local | 20 ms | about 6.5 tok/s |
+
+| Qwen3-14B | Projection |
+|---|---|
+| bf16, 4 Spaces (measured live) | 0.40 tok/s |
+| **int8w, 2 Spaces** (20 ms per layer, one hop per token) | **about 1.1 tok/s** |
+
+- **Expert path.** Alternatives for the experts were all within 4–5 ms per MoE layer: bf16, packed int8, fp32 at about 22 GB/s (this machine's bandwidth limit on 2 threads). Gathering the experts into one batched matmul was 5 times slower. That microbenchmark reused the same 8 experts, which stayed in cache. With realistic expert access, packed int8 turned out to be compute-bound; see the [MoE profile](#decode-path-quality-qwen3-14b-stages-and-the-moe-profile-december-6-local). llama.cpp's kernels are about 1.3 times faster per layer at Q8_0 on a Space.
+- **Memory.** A quarter of Qwen3-30B-A3B in int8w is about 7.9 GB per Space. Loading it streamed and bounded stayed at 6 GB peak RSS for two fp32 layers.
+- **Allocator.** Loading many slices in one process needs glibc's mmap threshold fixed at 1 MiB. Otherwise freed expert buffers stay in the heap, and the quality run grew past 14 GB. `pipeline.quality` now sets it itself. One load per Space process is not affected (at most 0.14 GB difference).
+
+**What this changes:**
+- Qwen3-30B-A3B int8w on three or four Spaces is projected at 2.4–2.6 tok/s. That is the original 2–3 tok/s hypothesis, now with measured per-layer costs; it is still a projection until a live run.
+- Its quality equals bf16 but misses the fp32 top-1 floor, as bf16 does.
+- Qwen3-14B int8w on two Spaces passes the floor and would make one Space-to-Space call per token. That is the cheapest next live test of the ingress limit.
+
+### Decode-path quality, Qwen3-14B stages, and the MoE profile (December 6, local)
+
+Measured locally with the Space limits emulated (oneDNN capped at Ice Lake, 2 threads on 2 CPUs); no Space was woken. Records: [`quality-qwen3-14b-decode.json`](../results/pipeline/quality-qwen3-14b-decode.json), [`quality-qwen3-30b-a3b-decode.json`](../results/pipeline/quality-qwen3-30b-a3b-decode.json), [`quality-qwen3-0.6b-decode.json`](../results/pipeline/quality-qwen3-0.6b-decode.json), [`profile-qwen3-14b-stages.json`](../results/pipeline/profile-qwen3-14b-stages.json), [`projection-qwen3-14b-stages.json`](../results/pipeline/projection-qwen3-14b-stages.json), [`profile-qwen3-30b-a3b-moe-layers0-4.json`](../results/pipeline/profile-qwen3-30b-a3b-moe-layers0-4.json).
+
+**The quality gate now runs on the production decode path.** The earlier gate sent each 512-token window as one batch. With int8w, that took the dequantize plus fp32 GEMM branch, which generation uses only for prompts over 256 tokens. `pipeline.quality --path decode` instead feeds every token through the KV cache one at a time, as generation does. int8w then uses the packed kernel, which rounds activations to bf16, and bf16 uses GEMV. `--stage-ranges` applies the bf16 wire cast only at real stage boundaries. The fp32 reference still runs as one batch. Same corpus and floor: 6 × 512 tokens of WikiText-2, top-1 ≥ 98% and mean KL ≤ 0.005 against fp32.
+
+| Model, layout | Setting | Batch path (old gate) | **Decode path** | Floor |
+|---|---|---|---|---|
+| Qwen3-14B, 0-11,11-22,22-32,32-40 | bf16 | 98.79%, KL 0.00048 | **98.96%, KL 0.00050** | passes |
+| | int8w, bf16 between stages | 98.17%, KL 0.0016 | **98.01%, KL 0.0020** | passes, by 0.01 points |
+| Qwen3-0.6B, 4 stages | int8w, bf16 between stages | 96.41%, KL 0.0046 | 95.83%, KL 0.0054 | fails |
+| | Q8_0 numerics (`q8_0-sim`) | — | 96.61%, KL 0.0031 | fails, closer |
+| | dynamic int8 (fbgemm) | 49.6% | 85.19%, KL 0.067 | fails |
+
+- **int8w loses a little on the decode path,** because the packed kernel takes bf16 activations. It accepts fp32 or fp16 inputs too, but those run 5–10 times slower on these CPUs, so the fast int8w path cannot be made more accurate in PyTorch.
+- **`q8_0-sim` emulates llama.cpp Q8_0 numerics** so they can go through the same gate. It rounds weights and activations in blocks of 32 with fp16 scales, keeps the router in fp32, and stores the embedding as Q8_0. Block-wise activation scales keep it more accurate than int8w.
+
+**Qwen3-14B: four-stage bf16 against four-stage and two-stage int8w.** Each stage was loaded from the Hub on its own (`tools/research/bench/stage_profile.py`) and given the GPU reference's two prompt lengths: 23 tokens and 590 tokens, thinking off, greedy, 32 output tokens. Space time is local time multiplied by a calibration factor (Space / local), plus one Space-to-Space hop per boundary for each prefill chunk and decode step (6.7 ms for 8 KiB, 67.6 ms for 4 MiB).
+- bf16 decode uses 1.74, from the live run's per-stage compute, and bf16 prefill uses 1.20.
+- int8w uses 1.10, from the 4B stage measured live.
+
+| Qwen3-14B | Peak RSS per stage (GB) | TTFT, 23 / 590 tokens | Decode | Calls per request | Hop share of decode |
+|---|---|---|---|---|---|
+| bf16, 4 stages | 9.6, 8.1, 7.4, 8.5 | 30.7 s / 135 s | 0.42 tok/s (0.40 measured live) | 96 / 99 | 0.9% |
+| **int8w, 4 stages** | 8.5, 5.5, 5.1, 5.8 | **7.7 s** / 132 s | **0.92–0.96 tok/s** | 96 / 99 | 1.9% |
+| int8w, 2 stages | 11.4, 9.8 | 7.6 s / 125 s | 0.90–1.00 tok/s | 32 / 33 | 0.7% |
+| GPU reference (ZeroGPU, bf16) | 29.9 GB GPU | 46 ms / 145 ms | 23.9 tok/s | — | — |
+
+- **One hop per token against three:** the extra two hops cost about 1–2% of a decode step. Compute dominates. The only real difference is the request count at the ingress: 32 calls against 96 for a 32-token answer. Two-stage int8w is therefore a test of the ingress budget, not a speed option.
+- **int8w is 2.3 times faster than bf16 at decode and 4 times faster at short-prompt TTFT.** It still passes the decode-path floor, so it is the fastest quality-passing four-stage configuration for Qwen3-14B. It is projected at about 0.95 tok/s, 25 times slower than the GPU.
+- **Long prompts are slow on every setting:** about 2 minutes for 590 tokens. Prefill runs as fp32 GEMM on 2 CPUs per stage, and the four stages run one after another.
+- **Memory:** int8w stage 0 keeps the embedding in fp32 (3.1 GB). Storing it in bf16 would save 1.5 GB per first stage.
+
+**Qwen3-30B-A3B MoE profile** (layers 0–3 of the real checkpoint with the embedding, 512-token context, decode, per 4 layers):
+
+| Setting | Decode per layer | Experts | Attention | Norms | Router |
+|---|---|---|---|---|---|
+| int8w | 7.8 ms | 20.3 ms (65%) | 9.2 ms (30%) | 0.8 ms | 0.3 ms |
+| bf16 | 8.1 ms | 22.0 ms | 9.8 ms | 0.9 ms | 0.3 ms |
+| bf16 stage with int8w weights | 7.65 ms | 20.2 ms | 9.0 ms | 1.0 ms | 0.5 ms |
+
+- `aten::_weight_int8pack_mm` takes 82% of an int8w step, in 112 calls: 3 per expert × 8 experts × 4 layers, plus 4 attention projections per layer.
+- With realistic access (a fresh top-8 out of 128 experts each step, so weights come from memory, not cache), one MoE layer's experts took:
+
+  | Kernel | Time per MoE layer |
+  |---|---|
+  | dynamic int8 (fbgemm, int8 × int8 with VNNI) | 1.90 ms |
+  | packed int8w | 3.73 ms |
+  | bf16 | 4.92 ms |
+  | fp32 | 6.07 ms |
+
+  The packed int8 kernel is compute-bound (about 10 GB/s of weights), not bandwidth-bound. This corrects the earlier note that the expert loop was near the hardware limit.
+- Dynamic int8 would halve expert time, but it fails the gate (85% top-1 on the decode path) because of per-row activation scales.
+
+**Qwen3-30B-A3B on the decode path** (layout 0-12,12-24,24-36,36-48, bf16 between stages for the quantized settings):
+
+| Setting | Perplexity | Top-1 vs fp32 | Mean KL | Decode per layer (Space-equivalent) | Gate |
+|---|---|---|---|---|---|
+| fp32 | 8.0705 | 100% | 0 | 6.1 ms (experts only, microbenchmark) | reference |
+| bf16 | 8.0839 | 97.85% | 0.0017 | 8.1 ms | top-1 misses |
+| Q8_0 numerics (llama.cpp Q8_0) | 8.1106 | 97.07% | 0.0028 | 5.0 ms local, about 3.7 ms on a Space | top-1 misses |
+| int8w | 8.1017 | 96.80% | 0.0038 | 7.8 ms | top-1 misses |
+
+- **No setting passes the fp32 floor, bf16 included.** The router turns small numeric differences into different expert choices.
+  - On the decode path, int8w falls 1.05 points below bf16 (on the batch path it was 0.07 below). Q8_0 falls 0.78 below and is the closest quantized setting.
+  - Every KL is within the floor.
+- **Q8_0 is the better choice on both counts:** more accurate than int8w and about 1.3 times faster per layer.
+- **Qwen3-30B-A3B therefore needs a decision on its quality target before any live run.** One option is to accept bf16-level agreement as the floor. Another is to judge it by the GPU reference's QA set. If the floor stays fp32 top-1 ≥ 98%, no CPU setting of this model qualifies.
+- The int8w projection of about 2.4 tok/s on four Spaces used 6.4 ms per layer at a short context. At a 512-token context the profile measured 7.8 ms, so expect 2.0–2.4 tok/s.
+
+**Fastest quality-passing four-stage configuration:** Qwen3-14B int8w with bf16 between stages, layout 0-11,11-22,22-32,32-40.
+- Quality on the decode path: 98.01% top-1, KL 0.0020.
+- Projected: about 0.95 tok/s decode and 7.7 s TTFT for a 23-token prompt.
+- Peak memory per stage: 5.1–8.5 GB.
+- This is 2.3 times the measured bf16 decode speed. Qwen3-30B-A3B would be faster (2.0–2.4 tok/s with int8w, more with Q8_0), but no setting of it passes the floor as defined.
 
 ## Research tooling
 

@@ -1,0 +1,42 @@
+{
+ "test": "capacity: Qwen/Qwen3-14B 40c069824f4251a91eefaf281ebe4c544efd3e18, bf16, four CPU Basic Spaces, Space-to-Space calls authenticated",
+ "date": "2026-12-06",
+ "where": "live CPU Basic Spaces, code at cb4f176",
+ "layout": "0-11,11-22,22-32,32-40",
+ "change_from_attempt2": "STAGE_NEXT_HF_TOKEN (read token) set as a secret on all four Spaces at 07:06-07:10 UTC, before the restart; stages send it as Authorization: Bearer to the next Space",
+ "outcome": "benchmark not completed: HTTP 429 from the Hugging Face ingress even with authenticated requests",
+ "timeline_utc": {
+  "07:11-07:12": "all four stages loaded (26-69 s)",
+  "07:13:41": "readiness passed: /v1/chain went through stages 0-1-2-3 with HTTP 200",
+  "07:13:54": "first chat: stage 0's /v1/forward to stage 1 answered 429 by the ingress; the request never reached stage 1 (no log line there)",
+  "07:14-07:22": "every Space-to-Space call answered 429, including the small /v1/chain probe; readiness returned 503 to clients; Spaces paused at 07:23"
+ },
+ "stages": {
+  "0": {
+   "rss_gb": 8.22,
+   "peak_rss_gb": 11.47,
+   "load_s": 68.9
+  },
+  "1": {
+   "rss_gb": 7.17,
+   "peak_rss_gb": 10.88,
+   "load_s": 31.7
+  },
+  "2": {
+   "rss_gb": 5.63,
+   "peak_rss_gb": 8.76,
+   "load_s": 35.2
+  },
+  "3": {
+   "rss_gb": 6.81,
+   "peak_rss_gb": 8.59,
+   "load_s": 26.0
+  }
+ },
+ "conclusion": "a read token does not lift the ingress limit on Space-to-Space traffic. Requests from outside Hugging Face reach the same Spaces normally. The 4B and 0.6B runs on December 5 sustained about 7 Space-to-Space requests per second without 429, so the limit appears to depend on accumulated volume or on the Space, not only on rate.",
+ "next": [
+  "ask Hugging Face whether Space-to-Space traffic has a documented limit, or wait a day and retry once",
+  "fewer hops per token: Qwen3-14B int8w (about 15 GB) on two Spaces needs one hop per token instead of three",
+  "a transport that does not go through the Space ingress for every token"
+ ]
+}

@@ -41,15 +41,70 @@ This work used only local processes; no hosted Space was woken or changed. See [
 - **Speculative decoding stays opt-in** until the live stage-0 disconnects are explained; capture the Space logs on the next run that enables it.
 - **Evidence.** The four-stage SmolLM2 smoke test passed the OllaBridge verifier, directly and through the OllaBridge Cloud adapter. The local failure runs are listed in the [correctness table](pipeline.md#correctness).
 
-## Next milestone: Qwen3-14B bf16 across four CPU Spaces
+## Qwen3-14B bf16 capacity test: capacity shown, benchmark blocked by ingress 429
 
-The goal is to show that four CPU Basic Spaces can serve a checkpoint whose weights (about 29.5 GB in bf16, 40 layers, revision `40c069824f4251a91eefaf281ebe4c544efd3e18`) exceed one Space's memory budget. Use short prompts and a short context (`CPU_MESH_MAX_CONTEXT` of 1024 or less), the layout `STAGE_RANGES=0-11,11-22,22-32,32-40`, and thinking off.
-- **GPU reference.** ZeroGPU bf16 with thinking off reached 23.9 tok/s, 46 ms TTFT, and 24/24 QA ([`reference-zerogpu-qwen3-14b-bf16.json`](../results/pipeline/reference-zerogpu-qwen3-14b-bf16.json)).
-- **First attempt.** All four stages loaded; stage 3 measured 7.28 GB RSS with a 10.11 GB peak. Calls between Spaces then failed with HTTP 429 from the Hugging Face ingress. The next run needs a read-only token in each stage's `STAGE_NEXT_HF_TOKEN` secret (`StageClient` sends it as a Bearer token; `deploy.py up` stores it when the variable is set). Record: [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). Rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt).
-- **Approval.** Get the operator's approval before waking or changing any hosted Space. Pause every Space after the run.
-- **Acceptance.** `/v1/pipeline` reports ready with the expected layout. The OllaBridge verifier passes. Greedy output matches the GPU reference on the fixed prompts within the agreed quality target. Record per-stage peak memory, TTFT, and decode rate.
+On December 6, four live CPU Basic Spaces loaded Qwen3-14B bf16 (about 29.5 GB, layout 0-11,11-22,22-32,32-40). Each stage held 6.6–7.7 GB resident, with a peak of 9.4–10.7 GB. The verified chain served a request: 30.9 s TTFT for 14 prompt tokens and 0.40 tok/s decode. The GPU reference reaches 23.9 tok/s and 24/24 QA.
 
-After that, evaluate Qwen3-30B-A3B-Instruct-2507, once mixture-of-experts execution in `pipeline/model.py` and memory-bounded weight loading exist. The projected 2–3 tok/s is a hypothesis to test, not a result.
+After that first request, the Hugging Face ingress answered Space-to-Space calls with HTTP 429 for at least 7 minutes, and readiness returned 503. Records: [`capacity-qwen3-14b-attempt2.json`](../results/pipeline/capacity-qwen3-14b-attempt2.json), and attempt 1 in [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). The Spaces are paused.
+
+**Attempt 3, with a read token:** the operator set `STAGE_NEXT_HF_TOKEN` on all four Spaces. Readiness passed, but the first `/v1/forward` from stage 0 to stage 1 got 429 at the ingress, even though it was authenticated, and every call between Spaces failed for at least 9 minutes after ([`capacity-qwen3-14b-attempt3.json`](../results/pipeline/capacity-qwen3-14b-attempt3.json)). The Spaces are paused.
+
+**Options, each needing the operator's approval before waking the Spaces:**
+1. Retry once after a day, in case the limit is a daily volume.
+2. Ask Hugging Face whether Space-to-Space traffic has a documented limit.
+3. Use fewer hops per token: Qwen3-14B int8w (about 15 GB) on two Spaces makes one Space-to-Space call per token instead of three.
+4. Use a transport that does not pass through the Space ingress for every token.
+
+## Local research, December 6: Qwen3-30B-A3B and Qwen3-14B int8w
+
+All measured locally; no Space was used. Details: [pipeline.md](pipeline.md#qwen3-30b-a3b-and-qwen3-14b-int8w-local-measurements-december-6).
+- **Qwen3-30B-A3B quality** (streamed through `pipeline.quality --repo`): int8w with bf16 between stages reaches top-1 97.26% and KL 0.0031 against fp32. bf16 itself reaches 97.33%, so int8w equals bf16; neither meets the fp32 top-1 floor. int4 fails (89.3%).
+- **Qwen3-30B-A3B speed:** 6.4 ms per int8w layer on real weights, Space-equivalent. That projects about 2.4 tok/s on four Spaces and 2.6 on three. llama.cpp kernels would be about 1.3 times faster per layer at Q8_0, if carried over the stage transport.
+- **Qwen3-14B int8w** passes the floor (98.17%, 0.0016). On two Spaces it is projected at about 1.1 tok/s, with one Space-to-Space call per token.
+
+## Downstream 429, decode-path quality, Qwen3-14B stages (December 6, local)
+
+All work was local. The Spaces stayed paused. Details: [pipeline.md](pipeline.md#decode-path-quality-qwen3-14b-stages-and-the-moe-profile-december-6-local) and [Recovery and streaming](pipeline.md#recovery-and-streaming).
+
+**Downstream 429 handling: done (local fixtures).**
+- A 429 from the next stage starts a cooldown for that hop: `Retry-After`, or 30 s if the header is missing, capped at one hour. Calls during the cooldown fail at once without a request and go back upstream as 429.
+- The API answers 503 `pipeline_unavailable` with the remaining `Retry-After` before streaming. After streaming starts, it sends an error event (`code: upstream_rate_limited`) and no `[DONE]`. It does not replay or wait.
+- Reproduced with `transport/fake_ingress.py` between stages 1 and 2 of a real four-stage chain, in `TestDownstreamRateLimit`.
+- Support question draft: [hf-support-space-to-space-429.md](hf-support-space-to-space-429.md), not sent yet.
+
+**Quality gate on the production decode path** (`pipeline.quality --path decode`: one token at a time through the KV cache, with wire casts only at stage boundaries):
+
+| Model | bf16 | int8w (bf16 between stages) | Q8_0 numerics |
+|---|---|---|---|
+| Qwen3-14B | 98.96%, KL 0.0005: passes | **98.01%, KL 0.0020: passes** | — |
+| Qwen3-30B-A3B | 97.85%, KL 0.0017 | 96.80%, KL 0.0038 | 97.07%, KL 0.0028 |
+
+int8w is slightly worse on the decode path than the old batch gate showed: the packed kernel takes bf16 activations, and its fp32 and fp16 inputs are 5–10 times slower. Dynamic int8 (fbgemm) is twice as fast for experts but fails (85% on Qwen3-0.6B).
+
+**Qwen3-14B, same checkpoint, matched to the GPU reference** (23- and 590-token prompts, 32 tokens, thinking off). Each stage was measured on real weights; Space numbers are calibrated projections:
+
+| Setting | TTFT, 23 tokens | Decode | Peak RSS per stage | Calls per request |
+|---|---|---|---|---|
+| bf16, 4 stages | 30.7 s | 0.42 tok/s (0.40 live) | 7.4–9.6 GB | 96 |
+| **int8w, 4 stages** | **7.7 s** | **0.92–0.96 tok/s** | 5.1–8.5 GB | 96 |
+| int8w, 2 stages | 7.6 s | 0.90–1.00 tok/s | 9.8–11.4 GB | 32 |
+
+One hop per token instead of three changes decode speed by only 1–2%. Two stages matter only for the ingress budget: a third of the calls.
+
+**Fastest quality-passing four-stage configuration:** Qwen3-14B int8w, bf16 between stages, layout 0-11,11-22,22-32,32-40. Projected at about 0.95 tok/s decode and 7.7 s TTFT for a short prompt, 25 times slower than the GPU reference. Prompts of about 600 tokens take about 2 minutes on every CPU setting.
+
+**Qwen3-30B-A3B MoE profile:** int8w decode is 7.8 ms per layer at a 512-token context. Experts take 65% of that, attention 30%, and the router 1%. The packed int8 kernel is compute-bound. llama.cpp Q8_0 is both more accurate and about 1.3 times faster, but no setting passes the fp32 top-1 floor, bf16 included.
+
+## Next milestone
+
+1. **Choose the quality target for Qwen3-30B-A3B.** For example: within 1 point of bf16 top-1 with KL ≤ 0.005, or the GPU reference's QA set. Under the fp32 floor, no CPU setting of it qualifies. Under a bf16-relative floor, Q8_0 (0.78 points below bf16) is the candidate.
+2. **With approval, one live retest of the ingress:**
+   - Configuration: Qwen3-14B int8w on four Spaces (`deploy.py configure --ranges 0-11,11-22,22-32,32-40 --quant int8w --wire bf16`), or on two Spaces (`--ranges 0-20,20-40`) to use a third of the calls.
+   - Protocol: one readiness check, then one short streamed request; stop on the first 429, then pause every Space.
+   - The stages now honor `Retry-After`, so a 429 ends the request cleanly.
+3. **Send the support question,** or design a transport that does not pass through the Space ingress for every token.
+4. **Faster and more accurate MoE kernels:** llama.cpp Q8_0 carried over the stage transport (RPC or ggml bindings). It beats int8w on both speed and the decode-path gate.
+5. **Small memory saving:** keep the embedding in bf16 on int8w first stages, saving 1.5 GB on Qwen3-14B stage 0.
 
 ## First change for the Spaces target (original plan)
 

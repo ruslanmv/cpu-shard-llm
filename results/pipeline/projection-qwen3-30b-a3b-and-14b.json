@@ -1,0 +1,111 @@
+{
+ "test": "local decode measurements and Space projections for Qwen3-30B-A3B-Instruct-2507 and Qwen3-14B",
+ "date": "2026-12-06",
+ "where": "local: 4 vCPU Xeon @ 2.10GHz (AVX-512 BF16, AMX), 15 GB; Space emulation: ONEDNN_MAX_CPU_ISA=AVX512_CORE_VNNI, taskset 2 CPUs, 2 threads; llama.cpp b12977 Ice Lake build",
+ "space_cpu": "Xeon Platinum 8375C (Ice Lake), 2-CPU quota, no AVX-512 BF16 or AMX",
+ "calibration": {
+  "pipeline_int8w": {
+   "local_ms": {
+    "4B stage 1 (11 layers)": 91.6,
+    "4B stage 3 (3 layers + head)": 57.5
+   },
+   "space_ms": {
+    "4B stage 1": 101,
+    "4B stage 3": 52
+   },
+   "space_over_local": 1.0
+  },
+  "pipeline_bf16": {
+   "local_ms": {
+    "14B 10 layers, random weights": 328
+   },
+   "space_ms": {
+    "14B stage 2 (22-32)": 488.8
+   },
+   "space_over_local": 1.5
+  },
+  "llama_cpp_q8_0": {
+   "local_tok_s": {
+    "4B Q8_0": 2.96
+   },
+   "space_tok_s": {
+    "4B Q8_0": 4.0
+   },
+   "space_over_local": 0.74
+  }
+ },
+ "qwen3_30b_a3b": {
+  "revision": "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe",
+  "method": "truncated real checkpoints (layers 0-6 and 0-3 with embedding and head, tools/research/truncate_checkpoint.py); per-layer cost from the difference",
+  "pipeline_int8w_local": {
+   "layers 0-3 + embedding (ms)": 19.3,
+   "layers 3-6 + head (ms)": 47.5,
+   "per_layer_ms": 6.4,
+   "head_ms": 28
+  },
+  "llama_cpp_local": {
+   "Q8_0": {
+    "6 layers ms": 55.2,
+    "3 layers ms": 40.1,
+    "per_layer_ms": 5.0,
+    "fixed_ms": 25
+   },
+   "Q4_K_M": {
+    "6 layers ms": 39.0,
+    "3 layers ms": 29.4,
+    "per_layer_ms": 3.2,
+    "fixed_ms": 20
+   }
+  },
+  "expert_path_variants_local_ms_per_moe_layer": {
+   "bf16 fused gate_up": 4.94,
+   "bf16 three calls": 4.82,
+   "int8 packed": 4.21,
+   "fp32": 6.99,
+   "bf16 gather + bmm": 27.5
+  },
+  "projection_space": {
+   "pipeline int8w, 4 Spaces": {
+    "compute_ms": 336,
+    "transport_ms": 71,
+    "tok_s": 2.4,
+    "memory_per_stage_gb": 7.9
+   },
+   "pipeline int8w, 3 Spaces": {
+    "compute_ms": 336,
+    "transport_ms": 47,
+    "tok_s": 2.6,
+    "memory_per_stage_gb": 10.5
+   },
+   "llama.cpp Q8_0 over 4 Spaces (not implemented)": {
+    "compute_ms": 197,
+    "transport_ms": 71,
+    "tok_s": 3.7
+   },
+   "llama.cpp Q4_K_M over 2 Spaces (not implemented, quality unmeasured)": {
+    "compute_ms": 129,
+    "transport_ms": 24,
+    "tok_s": 6.5
+   }
+  },
+  "note": "projections, not live measurements; transport per hop from the 4B four-Space run (71 ms for three hops)"
+ },
+ "qwen3_14b": {
+  "revision": "40c069824f4251a91eefaf281ebe4c544efd3e18",
+  "pipeline_int8w_local": {
+   "10 layers ms (random weights)": 200,
+   "per_layer_ms": 20
+  },
+  "projection_space": {
+   "pipeline int8w, 2 Spaces": {
+    "compute_ms": 885,
+    "transport_ms": 24,
+    "tok_s": 1.1,
+    "memory_per_stage_gb": 7.8
+   },
+   "measured bf16, 4 Spaces": {
+    "tok_s": 0.4
+   }
+  }
+ }
+}

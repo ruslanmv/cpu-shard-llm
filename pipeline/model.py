@@ -1,4 +1,4 @@
-"""Decoder-only transformer stages for Llama, Qwen2, and Qwen3 checkpoints.
+"""Decoder-only transformer stages for Llama, Qwen2, Qwen3, and Qwen3-MoE checkpoints.
 
 A stage owns a contiguous range of decoder layers. The first stage also owns
 the token embedding and the last stage owns the final norm and output head.
@@ -14,7 +14,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-SUPPORTED = {"llama", "qwen2", "qwen3", "mistral"}
+SUPPORTED = {"llama", "qwen2", "qwen3", "qwen3_moe", "mistral"}
 
 
 class ModelConfig:
@@ -38,9 +38,19 @@ class ModelConfig:
         self.vocab = raw["vocab_size"]
         self.tied = bool(raw.get("tie_word_embeddings", False))
         self.qkv_bias = bool(raw.get("attention_bias", self.model_type == "qwen2"))
-        self.qk_norm = self.model_type == "qwen3"
+        self.qk_norm = self.model_type in ("qwen3", "qwen3_moe")
+        # Mixture of experts (Qwen3-MoE): a router picks top_k of num_experts small MLPs per token.
+        self.experts = (raw.get("num_experts") or raw.get("num_local_experts") or 0) if self.model_type == "qwen3_moe" else 0
+        self.top_k = raw.get("num_experts_per_tok", 0)
+        self.moe_intermediate = raw.get("moe_intermediate_size", 0)
+        self.norm_topk = bool(raw.get("norm_topk_prob", False))
+        self.sparse_step = raw.get("decoder_sparse_step", 1) or 1
+        self.mlp_only = set(raw.get("mlp_only_layers") or [])
         if raw.get("use_sliding_window"):
             raise ValueError("sliding-window attention is not supported")
+
+    def is_moe(self, layer):
+        return self.experts > 0 and layer not in self.mlp_only and (layer + 1) % self.sparse_step == 0
 
     @classmethod
     def load(cls, path):
@@ -139,23 +149,64 @@ class Attention(nn.Module):
 
 
 class MLP(nn.Module):
-    def __init__(self, c):
+    def __init__(self, c, intermediate=None):
         super().__init__()
-        self.gate_proj = nn.Linear(c.hidden, c.intermediate, bias=False)
-        self.up_proj = nn.Linear(c.hidden, c.intermediate, bias=False)
-        self.down_proj = nn.Linear(c.intermediate, c.hidden, bias=False)
+        intermediate = intermediate or c.intermediate
+        self.gate_proj = nn.Linear(c.hidden, intermediate, bias=False)
+        self.up_proj = nn.Linear(c.hidden, intermediate, bias=False)
+        self.down_proj = nn.Linear(intermediate, c.hidden, bias=False)
 
     def forward(self, x):
         return self.down_proj(F.silu(self.gate_proj(x)) * self.up_proj(x))
 
 
-class DecoderLayer(nn.Module):
+class SparseMoE(nn.Module):
+    """Top-k routed experts, as in Hugging Face's Qwen3-MoE block.
+
+    The router (``gate``) scores every expert in fp32 softmax; each token runs only
+    its top_k experts, weighted by their (optionally renormalized) probabilities.
+    Experts are visited in ascending order and summed with index_add_, matching the
+    reference's accumulation order. Only the experts a batch selects are computed,
+    so a decode step reads top_k of num_experts expert weights per layer.
+    """
+
     def __init__(self, c):
+        super().__init__()
+        self.top_k, self.norm_topk = c.top_k, c.norm_topk
+        self.gate = nn.Linear(c.hidden, c.experts, bias=False)
+        self.experts = nn.ModuleList(MLP(c, c.moe_intermediate) for _ in range(c.experts))
+
+    def route(self, x):
+        logits = self.gate(x)
+        probs = F.softmax(logits, dim=-1, dtype=torch.float)
+        weights, chosen = torch.topk(probs, self.top_k, dim=-1)
+        if self.norm_topk:
+            weights /= weights.sum(dim=-1, keepdim=True)
+        return weights.to(logits.dtype), chosen
+
+    def forward(self, x):
+        shape = x.shape
+        flat = x.reshape(-1, shape[-1])
+        weights, chosen = self.route(flat)
+        out = torch.zeros_like(flat)
+        if flat.shape[0] == 1:  # decode: one token, top_k experts, no grouping
+            for expert, slot in sorted((e, i) for i, e in enumerate(chosen[0].tolist())):
+                out += (self.experts[expert](flat) * weights[0, slot]).to(out.dtype)
+            return out.view(shape)
+        for expert in torch.unique(chosen).tolist():
+            token, slot = torch.where(chosen == expert)
+            y = self.experts[expert](flat[token]) * weights[token, slot, None]
+            out.index_add_(0, token, y.to(out.dtype))
+        return out.view(shape)
+
+
+class DecoderLayer(nn.Module):
+    def __init__(self, c, layer=0):
         super().__init__()
         self.input_layernorm = RMSNorm(c.hidden, c.eps)
         self.self_attn = Attention(c)
         self.post_attention_layernorm = RMSNorm(c.hidden, c.eps)
-        self.mlp = MLP(c)
+        self.mlp = SparseMoE(c) if c.is_moe(layer) else MLP(c)
 
     def forward(self, x, cos, sin, cache, index):
         x = x + self.self_attn(self.input_layernorm(x), cos, sin, cache, index)
@@ -171,7 +222,7 @@ class Stage(nn.Module):
         self.first, self.last = start == 0, end == c.layers
         if self.first:
             self.embed_tokens = nn.Embedding(c.vocab, c.hidden)
-        self.layers = nn.ModuleList(DecoderLayer(c) for _ in range(start, end))
+        self.layers = nn.ModuleList(DecoderLayer(c, layer) for layer in range(start, end))
         if self.last:
             self.norm = RMSNorm(c.hidden, c.eps)
             self.lm_head = nn.Linear(c.hidden, c.vocab, bias=False)
@@ -209,8 +260,12 @@ def tensor_names(c, start, end):
         names["embed_tokens.weight"] = "model.embed_tokens.weight"
     for local, layer in enumerate(range(start, end)):
         prefix = f"model.layers.{layer}."
-        parts = ["input_layernorm.weight", "post_attention_layernorm.weight",
-                 "mlp.gate_proj.weight", "mlp.up_proj.weight", "mlp.down_proj.weight",
+        if c.is_moe(layer):
+            mlp = ["mlp.gate.weight"] + [f"mlp.experts.{e}.{w}_proj.weight" for e in range(c.experts)
+                                         for w in ("gate", "up", "down")]
+        else:
+            mlp = ["mlp.gate_proj.weight", "mlp.up_proj.weight", "mlp.down_proj.weight"]
+        parts = ["input_layernorm.weight", "post_attention_layernorm.weight", *mlp,
                  "self_attn.q_proj.weight", "self_attn.k_proj.weight", "self_attn.v_proj.weight",
                  "self_attn.o_proj.weight"]
         if c.qkv_bias:

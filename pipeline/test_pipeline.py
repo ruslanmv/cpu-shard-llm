@@ -4,6 +4,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import torch
@@ -101,6 +103,99 @@ class TestSplitAndParity(unittest.TestCase):
             (bad / "stage.json").write_text((root / "stage-1" / "stage.json").read_text())
             (bad / "model.safetensors").write_bytes(manifest[:-1] + b"\0")
             load_stage(bad)
+
+
+MOE = {**TINY, "moe_intermediate_size": 32, "num_experts": 8, "num_experts_per_tok": 2, "norm_topk_prob": True,
+       "mlp_only_layers": [1], "decoder_sparse_step": 1, "initializer_range": 0.2}
+
+
+class TestMixtureOfExperts(unittest.TestCase):
+    """Qwen3-MoE stages: routed experts, a dense layer in between, and int8w with an fp router."""
+
+    @classmethod
+    def setUpClass(cls):
+        from transformers import AutoConfig, AutoModelForCausalLM
+        cls.tmp = tempfile.TemporaryDirectory()
+        torch.manual_seed(0)
+        config = AutoConfig.for_model("qwen3_moe", **MOE, tie_word_embeddings=False)
+        cls.reference = AutoModelForCausalLM.from_config(config, dtype=torch.float32).eval()
+        cls.source = Path(cls.tmp.name) / "moe"
+        cls.reference.save_pretrained(cls.source)
+        splitter.split(cls.source, Path(cls.tmp.name) / "s", 4, balance="layers", model="tiny/moe", revision=SHA)
+        cls.stages = [load_stage(Path(cls.tmp.name) / "s" / f"stage-{i}")[0] for i in range(4)]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_four_moe_stages_match_unsharded_transformers(self):
+        from pipeline.model import MLP, SparseMoE
+        kinds = [type(layer.mlp) for stage in self.stages for layer in stage.layers]
+        self.assertEqual(kinds, [SparseMoE, MLP, SparseMoE, SparseMoE, SparseMoE, SparseMoE])
+        tokens = torch.randint(3, 300, (1, 23), generator=torch.Generator().manual_seed(1))
+        with torch.inference_mode():
+            expected = self.reference(tokens).logits
+            got = chained(self.stages, tokens, [s.new_cache() for s in self.stages], logits_for="all")
+            torch.testing.assert_close(got, expected, rtol=1e-5, atol=1e-5)
+            reference = self.reference.generate(tokens, max_new_tokens=16, do_sample=False, eos_token_id=None,
+                                                pad_token_id=0)[0, 23:].tolist()
+            caches, x, out = [s.new_cache() for s in self.stages], tokens, []
+            for _ in range(16):  # one-token decode steps take the ungrouped expert path
+                token = int(chained(self.stages, x, caches)[0, -1].argmax())
+                out.append(token)
+                x = torch.tensor([[token]])
+        self.assertEqual(out, reference)
+        self.assertGreater(len(set(out)), 4)
+
+    def test_int8w_keeps_the_router_in_full_precision(self):
+        from pipeline.quant import Int8WeightLinear
+        from pipeline.runtime_stage import load_from_dir
+        stage, manifest = load_from_dir(self.source, "0-2,2-4,4-6", 1, quant="int8w")
+        moe = stage.layers[0].mlp
+        self.assertIsInstance(moe.gate, torch.nn.Linear)
+        self.assertIsInstance(moe.experts[0].down_proj, Int8WeightLinear)
+        self.assertEqual(manifest["revision"], "local:0-2,2-4,4-6")
+
+
+class TestBoundedLoading(unittest.TestCase):
+    """Stages are assembled one module at a time, and quantized as they are read."""
+
+    def test_reads_one_module_at_a_time_and_quantizes_before_the_next(self):
+        from pipeline.model import tensor_names
+        from pipeline.quant import Int8WeightLinear
+        from pipeline.runtime_stage import assemble
+        from safetensors import safe_open
+        with tempfile.TemporaryDirectory() as tmp:
+            tiny_checkpoint(Path(tmp) / "m", "qwen3")
+            config = ModelConfig.load(Path(tmp) / "m" / "config.json")
+            names = tensor_names(config, 4, 6)
+            reads, stage_box = [], []
+
+            def read(stored):
+                if stage_box:  # every layer read so far is already int8
+                    raw = [m for m in stage_box[0].modules() if type(m) is torch.nn.Linear
+                           and m.weight.device.type != "meta"]
+                    self.assertEqual(raw, [])
+                reads.append(sorted(stored))
+                with safe_open(Path(tmp) / "m" / "model.safetensors", "pt") as handle:
+                    return {name: handle.get_tensor(name) for name in stored}
+
+            import pipeline.runtime_stage as rs
+            original = rs.Stage
+
+            def capture(*args):
+                stage_box.append(original(*args))
+                return stage_box[0]
+            rs.Stage = capture
+            try:
+                stage = assemble(config, 4, 6, names, read, quant="int8w")
+            finally:
+                rs.Stage = original
+        self.assertEqual(len(reads), 4)  # layer 4, layer 5, final norm, head (tied to the embedding)
+        self.assertTrue(all(n.startswith("model.layers.4.") for n in reads[0]))
+        self.assertTrue(all(n.startswith("model.layers.5.") for n in reads[1]))
+        self.assertEqual(reads[2:], [["model.norm.weight"], ["model.embed_tokens.weight"]])
+        self.assertIsInstance(stage.lm_head, Int8WeightLinear)
 
 
 class TestPartition(unittest.TestCase):
@@ -511,6 +606,179 @@ class TestChatApiFailures(unittest.TestCase):
         coordinator = StubCoordinator([11, 2])
         self.post(self.serve(coordinator, draft=object(), spec_default=True))
         self.assertEqual(coordinator.calls, ["speculate"])
+
+
+class TestDownstreamRateLimit(unittest.TestCase):
+    """A 429 from the ingress between stages 1 and 2, reproduced with transport.fake_ingress.
+
+    Stage 0 serves the API in process; stages 1-3 are signed HTTP services, and stage 1
+    reaches stage 2 through the fake ingress, which answers HTML 429 pages with Retry-After.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from pipeline.serve import Api, ApiServer
+        from transport.fake_ingress import Ingress
+        cls.tmp = tempfile.TemporaryDirectory()
+        source, root = Path(cls.tmp.name) / "m", Path(cls.tmp.name) / "s"
+        tiny_checkpoint(source, "qwen3")
+        splitter.split(source, root, 4, balance="layers", model="tiny/qwen3", revision=SHA)
+        cls.servers, cls.runtimes, next_url = [], {}, None
+        for index in (3, 2, 1):
+            stage, manifest = load_stage(root / f"stage-{index}")
+            runtime = StageRuntime(stage, manifest, next_url=next_url, next_key=KEY)
+            server = serve(Config(KEY, name=f"s{index}"), "127.0.0.1", 0, routes=runtime.routes())
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            cls.servers.append(server)
+            cls.runtimes[index] = runtime
+            next_url = f"http://127.0.0.1:{server.server_address[1]}"
+            if index == 2:
+                cls.ingress = Ingress(("127.0.0.1", 0), next_url, cooldown=3)
+                threading.Thread(target=cls.ingress.serve_forever, daemon=True).start()
+                cls.servers.append(cls.ingress)
+                next_url = f"http://127.0.0.1:{cls.ingress.server_address[1]}"
+        stage, manifest = load_stage(root / "stage-0")
+        cls.runtimes[0] = StageRuntime(stage, manifest, next_url=next_url, next_key=KEY)
+        cls.api = Api(Coordinator(cls.runtimes[0], unavailable_seconds=30.0), FakeTokenizer(), "cpu-mesh",
+                      "k" * 24, 4)
+        api_server = ApiServer(("127.0.0.1", 0), cls.api)
+        threading.Thread(target=api_server.serve_forever, daemon=True).start()
+        cls.servers.append(api_server)
+        cls.url = f"http://127.0.0.1:{api_server.server_address[1]}/v1/chat/completions"
+
+    @classmethod
+    def tearDownClass(cls):
+        for server in cls.servers:
+            server.shutdown()
+            server.server_close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.clear()
+
+    def clear(self):
+        with self.ingress.lock:
+            self.ingress.limited_until, self.ingress.allow = 0.0, None
+        for runtime in self.runtimes.values():
+            runtime.cooldown_until = 0.0
+        self.api.mark_unavailable()
+
+    post = TestChatApiFailures.post
+
+    def test_429_before_streaming_is_a_503_with_the_cooldown(self):
+        self.ingress.limit_now(3)
+        rejected = self.ingress.rejected
+        for stream in (True, False):
+            started = time.monotonic()
+            code, headers, text = self.post(self.url, stream=stream)
+            self.assertLess(time.monotonic() - started, 2.0)  # no replay, no wait for the chain
+            self.assertEqual(code, 503)
+            self.assertEqual(headers.get_content_type(), "application/json")
+            self.assertEqual(json.loads(text)["error"]["type"], "pipeline_unavailable")
+            self.assertIn("rate-limited", json.loads(text)["error"]["message"])
+            self.assertIn(int(headers["Retry-After"]), (1, 2, 3))
+        # One request reached the ingress (the first readiness probe); every later call was held back.
+        self.assertEqual(self.ingress.rejected, rejected + 1)
+        self.assertGreater(self.runtimes[1].cooldown_remaining(), 0)
+        self.assertGreater(self.runtimes[0].cooldown_remaining(), 0)
+        suppressed = self.runtimes[0].suppressed
+        self.api.mark_unavailable()
+        self.assertFalse(self.api.readiness()[0])  # a fresh probe stops at stage 0's own cooldown
+        self.assertEqual(self.runtimes[0].suppressed, suppressed + 1)
+        try:  # /health reports the same cooldown without probing
+            urllib.request.urlopen(self.url.replace("/v1/chat/completions", "/health"), timeout=5)
+            self.fail("health should be 503 during the cooldown")
+        except urllib.error.HTTPError as error:
+            self.assertEqual(error.code, 503)
+            self.assertIn(int(error.headers["Retry-After"]), (1, 2, 3))
+        self.assertEqual(self.ingress.rejected, rejected + 1)
+
+    def test_service_returns_after_the_cooldown(self):
+        self.ingress.limit_now(1)
+        code, _, _ = self.post(self.url)
+        self.assertEqual(code, 503)
+        deadline = time.monotonic() + 5
+        while self.runtimes[0].cooldown_remaining() > 0 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.api.mark_unavailable()
+        code, _, text = self.post(self.url)
+        self.assertEqual(code, 200, text)
+        body = json.loads(text)
+        steps = body["usage"]["completion_tokens"] + (body["choices"][0]["finish_reason"] == "stop")
+        self.assertGreater(steps, 0)
+        self.assertEqual(body["cpu_shard"]["inter_stage_calls"], 3 * steps)  # 1 prefill chunk, 3 boundaries
+
+    def test_429_after_streaming_starts_ends_with_an_error_event(self):
+        self.assertTrue(self.api.readiness()[0])  # cached; the request itself makes no probe
+        # Let prefill and two decode steps through, then rate-limit.
+        with self.ingress.lock:
+            self.ingress.allow = self.ingress.forwarded + 3
+        started = time.monotonic()
+        code, _, text = self.post(self.url, stream=True, max_tokens=12)
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(code, 200)
+        events = [line[6:] for line in text.splitlines() if line.startswith("data: ")]
+        error = json.loads(events[-1])["error"]
+        self.assertEqual(error["type"], "pipeline_unavailable")
+        self.assertEqual(error["code"], "upstream_rate_limited")
+        self.assertGreaterEqual(error["retry_after"], 1)
+        self.assertNotIn("[DONE]", events)
+        self.assertGreaterEqual(sum('"content": "t' in e for e in events), 3)
+
+    def test_429_without_retry_after_uses_the_default_cooldown(self):
+        from pipeline.runtime import DEFAULT_COOLDOWN_S
+        self.ingress.send_retry_after = False
+        self.addCleanup(setattr, self.ingress, "send_retry_after", True)
+        self.ingress.limit_now(1)
+        code, headers, _ = self.post(self.url)
+        self.assertEqual(code, 503)
+        self.assertGreater(int(headers["Retry-After"]), DEFAULT_COOLDOWN_S - 2)
+
+
+class TestQualityDecodePath(unittest.TestCase):
+    def test_decode_path_matches_one_batch_in_fp32(self):
+        from pipeline.quality import forward_window
+        with tempfile.TemporaryDirectory() as tmp:
+            tiny_checkpoint(Path(tmp) / "m", "qwen3")
+            splitter.split(Path(tmp) / "m", Path(tmp) / "s", 2, balance="layers", model="tiny/qwen3", revision="r1")
+            stages = [load_stage(Path(tmp) / "s" / f"stage-{i}")[0] for i in range(2)]
+        window = torch.arange(3, 23)
+        with torch.inference_mode():
+            for prefill in (0, 7):
+                x_batch, x_decode = window, window
+                for stage in stages:
+                    x_batch = forward_window(stage, x_batch, "prefill")
+                    x_decode = forward_window(stage, x_decode, "decode", prefill)
+                self.assertEqual(x_decode.shape, x_batch.shape)
+                torch.testing.assert_close(x_decode, x_batch, rtol=1e-4, atol=1e-4)
+
+
+class TestQ80Simulation(unittest.TestCase):
+    def test_round_trip_matches_q8_0_blocks(self):
+        from pipeline.quant import q8_0_round_trip
+        x = torch.randn(3, 64)
+        x[0, :32] = 0  # an all-zero block stays zero
+        y = q8_0_round_trip(x)
+        self.assertTrue(torch.equal(y[0, :32], torch.zeros(32)))
+        d = x[1, 32:].abs().max() / 127
+        self.assertLessEqual((y[1, 32:] - x[1, 32:]).abs().max().item(), d.item() * 0.5 + 1e-3)
+        self.assertEqual(len(torch.unique(torch.round(y[2, :32] / y[2, :32].abs().max() * 127))), len(torch.unique(y[2, :32])))
+
+    def test_setting_names(self):
+        from pipeline.quality import parse_setting
+        self.assertEqual(parse_setting("q8_0-sim")["quant"], "q8_0-sim")
+        self.assertEqual((parse_setting("bf16/int8w+wire-bf16")["dtype"], parse_setting("bf16/int8w")["quant"]),
+                         ("bf16", "int8w"))
+
+
+class TestRetryAfter(unittest.TestCase):
+    def test_parses_seconds_and_http_dates(self):
+        from transport.client import parse_retry_after
+        self.assertEqual(parse_retry_after("120"), 120.0)
+        self.assertIsNone(parse_retry_after(None))
+        self.assertIsNone(parse_retry_after("soon"))
+        self.assertAlmostEqual(parse_retry_after("Sun, 06 Dec 2026 07:00:30 GMT", now=1796540400.0), 30.0)
+        self.assertEqual(parse_retry_after("Sun, 06 Dec 2026 06:00:00 GMT", now=1796540400.0), 0.0)
 
 
 class TestVerifyChain(unittest.TestCase):

@@ -1,0 +1,80 @@
+{
+ "test": "capacity: Qwen/Qwen3-14B 40c069824f4251a91eefaf281ebe4c544efd3e18, bf16, four CPU Basic Spaces",
+ "date": "2026-12-06",
+ "where": "live CPU Basic Spaces (2 vCPU, 16 GB each), code at main 01f3352",
+ "layout": "0-11,11-22,22-32,32-40",
+ "weights_bf16_gb": 29.5,
+ "space_memory_limit_gb": 16.0,
+ "outcome": "capacity shown, benchmark not completed: the verified chain served one request, then Space-to-Space calls got HTTP 429 from the Hugging Face ingress again",
+ "readiness": "ready at 06:43 UTC: 4 of 4 stages, one immutable revision, layout 0-11,11-22,22-32,32-40",
+ "stages": {
+  "0": {
+   "layers": [
+    0,
+    11
+   ],
+   "rss_gb": 7.72,
+   "peak_rss_gb": 10.7,
+   "cgroup_peak_gb": 13.94,
+   "load_s": 53.0
+  },
+  "1": {
+   "layers": [
+    11,
+    22
+   ],
+   "rss_gb": 7.16,
+   "peak_rss_gb": 10.69,
+   "cgroup_peak_gb": 13.43,
+   "load_s": 29.9
+  },
+  "2": {
+   "layers": [
+    22,
+    32
+   ],
+   "rss_gb": 6.64,
+   "peak_rss_gb": 9.43,
+   "cgroup_peak_gb": 11.0,
+   "load_s": 28.1
+  },
+  "3": {
+   "layers": [
+    32,
+    40
+   ],
+   "rss_gb": 6.8,
+   "peak_rss_gb": 9.68,
+   "cgroup_peak_gb": 14.9,
+   "load_s": 32.2
+  }
+ },
+ "one_request": {
+  "prompt_tokens": 14,
+  "completion_tokens": 4,
+  "thinking": false,
+  "http": 200,
+  "ttft_ms": 30867,
+  "decode_tok_s": 0.404,
+  "decode_per_stage_compute_ms": {
+   "0": 560.6,
+   "1": 708.7,
+   "2": 488.8,
+   "3": 591.8
+  },
+  "prefill_per_stage_ms": {
+   "0": 8384,
+   "1": 9261,
+   "2": 7054,
+   "3": 5981
+  }
+ },
+ "notes": [
+  "cgroup_peak includes page cache from reading the shards; stage 3 reached the 14.9 GB cgroup limit without being killed",
+  "decode compute is about 2.35 s per token across the four stages, consistent with reading about 29.5 GB of bf16 weights per token on 2-vCPU hosts",
+  "bf16 prefill is slow on these CPUs (no native bf16): about 30 s for 14 tokens",
+  "429 started during the benchmark warm-up and lasted from about 06:45 to at least 06:52 UTC; readiness reported it as 503 pipeline_unavailable, as designed"
+ ],
+ "gpu_reference": "results/pipeline/reference-zerogpu-qwen3-14b-bf16.json (23.9 tok/s, 46 ms TTFT, QA 24/24)",
+ "next": "set STAGE_NEXT_HF_TOKEN (a read token) on pipe-0, pipe-1 and pipe-2, then rerun tools/research/matrix/qwen3-14b.txt"
+}

@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 
 SMALL_BATCH = 8  # bf16-stored layers: rows at or below this use the bf16 kernel
+QUANT_BLOCK_ROWS = 8192  # rows quantized at a time
 INT8_KERNEL_ROWS = 256  # int8 layers: the packed kernel beats dequantize + fp32 GEMM up to here
 from torch import nn
 
@@ -22,9 +23,14 @@ class Int8WeightLinear(nn.Module):
 
     def __init__(self, linear):
         super().__init__()
-        weight = linear.weight.detach().float()
-        scale = (weight.abs().amax(1) / 127).clamp(min=1e-10)
-        self.register_buffer("qweight", torch.round(weight / scale[:, None]).clamp(-127, 127).to(torch.int8))
+        weight = linear.weight.detach()
+        qweight = torch.empty(weight.shape, dtype=torch.int8)
+        scale = torch.empty(weight.shape[0], dtype=torch.float32)
+        for row in range(0, weight.shape[0], QUANT_BLOCK_ROWS):  # bounded fp32 temporaries for large heads
+            block = weight[row:row + QUANT_BLOCK_ROWS].float()
+            scale[row:row + len(block)] = (block.abs().amax(1) / 127).clamp(min=1e-10)
+            qweight[row:row + len(block)] = torch.round(block / scale[row:row + len(block), None]).clamp(-127, 127)
+        self.register_buffer("qweight", qweight)
         self.register_buffer("scale", scale)
         self.bias = None if linear.bias is None else nn.Parameter(linear.bias.detach().clone(), requires_grad=False)
         self.out_features = weight.shape[0]
@@ -73,17 +79,51 @@ class Int4WeightLinear(nn.Module):
         return y.reshape(*shape[:-1], self.out_features)
 
 
+def q8_0_round_trip(t, block=32):
+    """Quantize and dequantize the last dimension as llama.cpp Q8_0 does: blocks of 32, d = amax / 127
+    stored in fp16, q = round(x / d). Used for both weights and (in ggml's Q8_0 dot product) activations."""
+    shape = t.shape
+    b = t.float().reshape(*shape[:-1], shape[-1] // block, block)
+    d = b.abs().amax(-1, keepdim=True) / 127
+    q = torch.round(b / torch.where(d == 0, torch.ones_like(d), d))
+    return (q * d.half().float()).reshape(shape)
+
+
+class Q80SimLinear(nn.Module):
+    """Numeric stand-in for a llama.cpp Q8_0 matmul on CPU, to put Q8_0 through the quality gate.
+
+    ggml quantizes the weight to Q8_0 and, for the CPU dot product, each activation row to Q8_0
+    too, then accumulates in fp32. This keeps the dequantized weight in fp32 and rounds the input
+    the same way. It is for quality only: it is slower than either real kernel.
+    """
+
+    def __init__(self, linear):
+        super().__init__()
+        weight = linear.weight.detach()
+        out = torch.empty(weight.shape, dtype=torch.float32)
+        for row in range(0, weight.shape[0], QUANT_BLOCK_ROWS):
+            out[row:row + QUANT_BLOCK_ROWS] = q8_0_round_trip(weight[row:row + QUANT_BLOCK_ROWS])
+        self.weight = nn.Parameter(out, requires_grad=False)
+        self.bias = None if linear.bias is None else nn.Parameter(linear.bias.detach().float(), requires_grad=False)
+
+    def forward(self, x):
+        return torch.nn.functional.linear(q8_0_round_trip(x), self.weight, self.bias).to(x.dtype)
+
+
 MODE = re.compile(r"^(int8w|int4-g(\d+))(?:-head(8|16))?$")
 
 
 def describe(mode):
     """Return (body quantizer, head quantizer) factories for a weight-only mode string.
 
+    q8_0-sim         llama.cpp Q8_0 numerics (weights and activations), for quality checks only
     int8w            int8 weights everywhere
     int4-gN          int4 weights with group size N everywhere
     ...-head8        but the output head in int8
     ...-head16       but the output head unquantized (stage dtype)
     """
+    if mode == "q8_0-sim":
+        return Q80SimLinear, Q80SimLinear
     match = MODE.match(mode)
     if not match:
         return None
@@ -96,12 +136,16 @@ def apply(stage, mode):
     body, head = describe(mode)
     for parent_name, parent in list(stage.named_modules()):
         for child_name, child in list(parent.named_children()):
-            if not isinstance(child, nn.Linear):
-                continue
+            if not isinstance(child, nn.Linear) or child_name == "gate":
+                continue  # an MoE router stays in the stage dtype: int8 scores could pick other experts
             full = f"{parent_name}.{child_name}" if parent_name else child_name
             factory = head if full == "lm_head" else body
             if factory is not None:
                 setattr(parent, child_name, factory(child))
+    if mode == "q8_0-sim":  # llama.cpp also stores the token embedding as Q8_0
+        for module in stage.modules():
+            if isinstance(module, nn.Embedding):
+                module.weight.data = q8_0_round_trip(module.weight.data).to(module.weight.dtype)
     return stage
 
 

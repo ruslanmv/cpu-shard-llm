@@ -17,6 +17,7 @@ import argparse
 import http.server
 import json
 import logging
+import math
 import os
 import platform
 import socket
@@ -119,9 +120,12 @@ def _cpu():
 
 
 class RouteError(Exception):
-    def __init__(self, status, message):
+    """An HTTP error answer from a route. retry_after (seconds) is sent as Retry-After."""
+
+    def __init__(self, status, message, retry_after=None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
 
 
 class StageServer(http.server.ThreadingHTTPServer):
@@ -329,7 +333,8 @@ class StageHandler(http.server.BaseHTTPRequestHandler):
             try:
                 data, route_headers = self.server.routes[path](header, payload)
             except RouteError as error:
-                return self._error(error.status, str(error))
+                extra = {"Retry-After": str(max(1, math.ceil(error.retry_after)))} if error.retry_after else None
+                return self._send(error.status, {"error": str(error)}, extra=extra)
             except wire.FrameError as error:
                 return self._error(400, f"bad tensor frame: {error}")
             except Exception as error:  # noqa: BLE001 - answer instead of dropping the connection
