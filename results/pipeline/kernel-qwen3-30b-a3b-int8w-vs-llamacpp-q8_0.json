@@ -1,0 +1,96 @@
+{
+ "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+ "date": "2026-12-06",
+ "where": "local, Space emulation: taskset 2 CPUs, 2 threads, oneDNN capped at AVX512_CORE_VNNI; quality gate process paused (SIGSTOP) during timing",
+ "pipeline_checkpoint": {
+  "repo": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+  "revision": "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe",
+  "stage": "layers 0-4 with embedding"
+ },
+ "gguf": {
+  "repo": "ggml-org/Qwen3-30B-A3B-Instruct-2507-Q8_0-GGUF",
+  "revision": "c44c6e74a5f720e4f933d6e6fba8aa0b8f4e8a1d",
+  "file": "qwen3-30b-a3b-instruct-2507-q8_0.gguf",
+  "method": "tools/research/gguf_truncate.py: first 3 and 6 of 48 blocks plus embedding, norm and head, tensor bytes unchanged; llama-bench -t 2 -p 0 -n 64 -d 0,512 -r 3",
+  "llama_cpp_build": [
+   "1579b0254",
+   12977
+  ]
+ },
+ "llamacpp_q8_0_by_depth": {
+  "0": {
+   "blocks3_ms": 43.02,
+   "blocks6_ms": 57.41,
+   "per_block_ms": 4.8,
+   "fixed_ms": 28.63
+  },
+  "512": {
+   "blocks3_ms": 41.78,
+   "blocks6_ms": 57.05,
+   "per_block_ms": 5.09,
+   "fixed_ms": 26.51
+  }
+ },
+ "pipeline_int8w_by_context": {
+  "16": {
+   "layers0_4_ms": 26.35,
+   "per_layer_ms": 6.59,
+   "parts_ms": {
+    "experts": 19.04,
+    "attention": 7.48,
+    "norm": 0.73,
+    "embedding": 0.49,
+    "router": 0.27,
+    "other": 0.05
+   }
+  },
+  "512": {
+   "layers0_4_ms": 25.75,
+   "per_layer_ms": 6.44,
+   "parts_ms": {
+    "experts": 17.02,
+    "attention": 7.76,
+    "norm": 0.66,
+    "router": 0.27,
+    "other": 0.05,
+    "embedding": 0.03
+   }
+  }
+ },
+ "per_layer_speedup_q8_0_over_int8w": {
+  "short_context": 1.37,
+  "context_512": 1.27
+ },
+ "note_variance": "the same int8w stage measured 7.79 ms per layer at context 512 earlier the same day; treat per-layer numbers as +-20%",
+ "four_space_projection": {
+  "note": "PROJECTION, not measured on Spaces. Space/local calibration: int8w 1.10 (Qwen3-4B stage measured live), llama.cpp Q8_0 0.74 (Qwen3-4B Q8_0 measured live on one Space). Hops: 3 per token, either 6.7 ms each (Space-to-Space RTT for 8 KiB) or 71 ms in total (derived from the live Qwen3-14B bf16 run).",
+  "layouts": {
+   "int8w (pipeline, current)": {
+    "hops_20ms": {
+     "ms_per_token": 390.9,
+     "tok_s": 2.56
+    },
+    "hops_71ms": {
+     "ms_per_token": 441.8,
+     "tok_s": 2.26
+    }
+   },
+   "llama.cpp Q8_0 (published GGUF, not integrated)": {
+    "hops_20ms": {
+     "ms_per_token": 220.5,
+     "tok_s": 4.53
+    },
+    "hops_71ms": {
+     "ms_per_token": 271.4,
+     "tok_s": 3.68
+    }
+   }
+  }
+ },
+ "external_claim": {
+  "source": "user-provided",
+  "claim": "four Raspberry Pi 5 on a LAN with tuned Distributed Llama reached 15.14 decode tok/s on Qwen3-30B-A3B",
+  "verified": false,
+  "why_not_comparable": "Distributed Llama splits every layer across the nodes (tensor parallel, all four compute each token at once) over a LAN; it uses 4-bit weights with 8-bit activations, and 4-bit settings failed this project's quality gate (int4 g64 89.3% on this model, Q4_K_M 92.2% on Qwen3-4B). The Spaces pipeline runs the stages one after another over the Hugging Face ingress."
+ }
+}
