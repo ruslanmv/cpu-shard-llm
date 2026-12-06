@@ -703,7 +703,10 @@ class TestDownstreamRateLimit(unittest.TestCase):
         self.api.mark_unavailable()
         code, _, text = self.post(self.url)
         self.assertEqual(code, 200, text)
-        self.assertEqual(json.loads(text)["usage"]["completion_tokens"] > 0, True)
+        body = json.loads(text)
+        steps = body["usage"]["completion_tokens"] + (body["choices"][0]["finish_reason"] == "stop")
+        self.assertGreater(steps, 0)
+        self.assertEqual(body["cpu_shard"]["inter_stage_calls"], 3 * steps)  # 1 prefill chunk, 3 boundaries
 
     def test_429_after_streaming_starts_ends_with_an_error_event(self):
         self.assertTrue(self.api.readiness()[0])  # cached; the request itself makes no probe
@@ -730,6 +733,42 @@ class TestDownstreamRateLimit(unittest.TestCase):
         code, headers, _ = self.post(self.url)
         self.assertEqual(code, 503)
         self.assertGreater(int(headers["Retry-After"]), DEFAULT_COOLDOWN_S - 2)
+
+
+class TestQualityDecodePath(unittest.TestCase):
+    def test_decode_path_matches_one_batch_in_fp32(self):
+        from pipeline.quality import forward_window
+        with tempfile.TemporaryDirectory() as tmp:
+            tiny_checkpoint(Path(tmp) / "m", "qwen3")
+            splitter.split(Path(tmp) / "m", Path(tmp) / "s", 2, balance="layers", model="tiny/qwen3", revision="r1")
+            stages = [load_stage(Path(tmp) / "s" / f"stage-{i}")[0] for i in range(2)]
+        window = torch.arange(3, 23)
+        with torch.inference_mode():
+            for prefill in (0, 7):
+                x_batch, x_decode = window, window
+                for stage in stages:
+                    x_batch = forward_window(stage, x_batch, "prefill")
+                    x_decode = forward_window(stage, x_decode, "decode", prefill)
+                self.assertEqual(x_decode.shape, x_batch.shape)
+                torch.testing.assert_close(x_decode, x_batch, rtol=1e-4, atol=1e-4)
+
+
+class TestQ80Simulation(unittest.TestCase):
+    def test_round_trip_matches_q8_0_blocks(self):
+        from pipeline.quant import q8_0_round_trip
+        x = torch.randn(3, 64)
+        x[0, :32] = 0  # an all-zero block stays zero
+        y = q8_0_round_trip(x)
+        self.assertTrue(torch.equal(y[0, :32], torch.zeros(32)))
+        d = x[1, 32:].abs().max() / 127
+        self.assertLessEqual((y[1, 32:] - x[1, 32:]).abs().max().item(), d.item() * 0.5 + 1e-3)
+        self.assertEqual(len(torch.unique(torch.round(y[2, :32] / y[2, :32].abs().max() * 127))), len(torch.unique(y[2, :32])))
+
+    def test_setting_names(self):
+        from pipeline.quality import parse_setting
+        self.assertEqual(parse_setting("q8_0-sim")["quant"], "q8_0-sim")
+        self.assertEqual((parse_setting("bf16/int8w+wire-bf16")["dtype"], parse_setting("bf16/int8w")["quant"]),
+                         ("bf16", "int8w"))
 
 
 class TestRetryAfter(unittest.TestCase):

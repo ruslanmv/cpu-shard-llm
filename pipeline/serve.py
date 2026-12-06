@@ -492,6 +492,9 @@ class ApiHandler(http.server.BaseHTTPRequestHandler):
 def summarize(steps, started, first_token_at, done, prompt_tokens):
     """Timing summary: TTFT, decode rate, and mean per-stage times for decode steps."""
     stats = {"ttft_ms": round(((first_token_at or done) - started) * 1000, 2), "steps": len(steps)}
+    # Calls from one stage to the next: one per stage boundary for every prefill chunk and decode step.
+    stats["inter_stage_calls"] = sum(max(len(t) - 1, 0) for t in (steps[0].get("prefill_chunks") or [steps[0]["timings"]])) \
+        + sum(max(len(step["timings"]) - 1, 0) for step in steps[1:]) if steps else 0
     decode = steps[1:]
     if decode and first_token_at:
         stats["decode_tok_s"] = round(len(decode) / max(done - first_token_at, 1e-9), 3)

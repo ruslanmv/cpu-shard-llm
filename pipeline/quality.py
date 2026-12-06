@@ -36,9 +36,13 @@ WIRE = {"f32": torch.float32, "bf16": torch.bfloat16}
 
 
 def parse_setting(text):
-    """'f32', 'bf16', or an int8 mode from runtime_stage.QUANTS, with optional '+wire-bf16'."""
+    """'f32', 'bf16', a quantization ('int8w', 'q8_0-sim', a runtime_stage.QUANTS mode) on an fp32 stage,
+    or 'DTYPE/QUANT' (such as 'bf16/int8w'), with an optional '+wire-bf16'."""
     base, _, wire = text.partition("+wire-")
-    dtype, quant = ("f32", base) if base.startswith("int") else (base, None)
+    if "/" in base:
+        dtype, quant = base.split("/", 1)
+    else:
+        dtype, quant = ("f32", base) if base.startswith(("int", "q8_0")) else (base, None)
     return {"name": text, "dtype": dtype, "quant": quant, "wire": wire or "f32"}
 
 
@@ -73,6 +77,26 @@ def run(source, ranges, setting, tokens, threads):
     return torch.log_softmax(x.float(), dim=-1), seconds
 
 
+def forward_window(stage, window, path="prefill", prefill_tokens=0):
+    """One window through one stage, as [L, H] hidden states or [L, V] logits for every position.
+
+    path="prefill": the whole window as one batch, as the gate always did. With int8w this takes the
+    dequantize + fp32 GEMM branch, which production uses only for long prompts.
+    path="decode": the first prefill_tokens as one batch, then one token per call through the KV cache,
+    as generation runs: int8w uses the packed kernel with bf16 inputs and bf16 uses GEMV. Every later
+    position is scored from its own decode step.
+    """
+    cache = stage.new_cache()
+    if path == "prefill":
+        return stage(window.unsqueeze(0), cache, logits_for="all")[0]
+    outputs = []
+    if prefill_tokens:
+        outputs.append(stage(window[:prefill_tokens].unsqueeze(0), cache, logits_for="all")[0])
+    for t in range(prefill_tokens, window.shape[0]):
+        outputs.append(stage(window[t:t + 1].unsqueeze(0), cache, logits_for="all")[0])
+    return torch.cat(outputs)
+
+
 def return_freed_memory(threshold=1 << 20):
     """Allocate buffers above 1 MiB with mmap so freed weights go back to the OS (glibc only).
 
@@ -90,8 +114,13 @@ def return_freed_memory(threshold=1 << 20):
 
 
 @torch.inference_mode()
-def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_dir, log=print, resume_dir=None):
+def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_dir, log=print, resume_dir=None,
+                 path="prefill", prefill_tokens=0, stage_ranges=None):
     """Reference (fp32) and settings side by side, one slice of layers at a time. Returns report rows.
+
+    The fp32 reference always runs as one batch per window; settings run on `path` (see forward_window).
+    With stage_ranges ("0-11,11-22,..."), slices also break at every stage boundary and the wire dtype
+    cast is applied only there, as between real stages; otherwise it is applied after every slice.
 
     Activations after each slice are saved to resume_dir (if given), so an interrupted run resumes at the
     next slice. Final logits are scored one window at a time, so only the reference log-probabilities
@@ -110,7 +139,12 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
                                                      cache_dir=cache_dir)).read_text())["weight_map"]
     except Exception:  # noqa: BLE001 - single-file checkpoints have no index
         weight_map = {n: "model.safetensors" for n in tensor_names(config, 0, config.layers).values()}
-    bounds = list(range(0, config.layers, slice_layers)) + [config.layers]
+    cuts = None
+    if stage_ranges:
+        cuts = {int(part.split("-")[1]) for part in stage_ranges.split(",")}
+        if max(cuts) != config.layers:
+            raise ValueError(f"stage ranges {stage_ranges} do not end at layer {config.layers}")
+    bounds = sorted(set(range(0, config.layers, slice_layers)) | (cuts or set()) | {config.layers})
     ranges = ",".join(f"{a}-{b}" for a, b in zip(bounds, bounds[1:]))
     files = [sorted({weight_map[n] for n in tensor_names(config, a, b).values()}) for a, b in zip(bounds, bounds[1:])]
     all_settings = [parse_setting("f32")] + settings
@@ -124,7 +158,7 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
         done = sorted(int(p.stem.split("-")[1]) for p in resume.glob("slice-*.pt"))
         if done:
             state = torch.load(resume / f"slice-{done[-1]}.pt")
-            if state["ranges"] == ranges and state["settings"] == names:
+            if state["ranges"] == ranges and state["settings"] == names and state.get("path") == path:
                 x, seconds, first = state["x"], state["seconds"], done[-1] + 1
                 log(f"resuming after slice {first}/{len(files)}")
     last = len(files) - 1
@@ -136,17 +170,20 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
             name = setting["name"]
             stage, _ = load_from_hub(repo, revision, ranges, index, setting["dtype"], setting["quant"], cache_dir=cache_dir)
             started = time.perf_counter()
+            mode = "prefill" if name == "f32" else path
             if index < last:
-                outputs = [stage(w.unsqueeze(0), stage.new_cache(), logits_for="all")[0] for w in x[name]]
-                x[name] = torch.stack([o.to(WIRE[setting["wire"]]).to(o.dtype) for o in outputs])
+                outputs = [forward_window(stage, w, mode, prefill_tokens) for w in x[name]]
+                at_boundary = cuts is None or bounds[index + 1] in cuts
+                x[name] = torch.stack([o.to(WIRE[setting["wire"]]).to(o.dtype) if at_boundary else o
+                                       for o in outputs])
                 del outputs
             else:  # score each window as it is produced
                 if ref_logprobs is None:
                     ref_logprobs = []
                 total = {"nll": 0.0, "top1": 0, "kl": 0.0, "count": 0}
                 for w_index, window in enumerate(x[name]):
-                    got = torch.log_softmax(stage(window.unsqueeze(0), stage.new_cache(),
-                                                  logits_for="all")[0].float(), dim=-1)[:-1]
+                    got = torch.log_softmax(forward_window(stage, window, mode, prefill_tokens).float(),
+                                            dim=-1)[:-1]
                     if name == "f32":
                         ref_logprobs.append(got)
                     ref = ref_logprobs[w_index]
@@ -166,7 +203,7 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
             os.remove(path.resolve())
             path.unlink(missing_ok=True)
         if resume and index < last:
-            torch.save({"ranges": ranges, "settings": names, "x": x, "seconds": seconds}, resume / f"slice-{index}.pt")
+            torch.save({"ranges": ranges, "settings": names, "x": x, "seconds": seconds, "path": path}, resume / f"slice-{index}.pt")
             for old in resume.glob("slice-*.pt"):
                 if old.name != f"slice-{index}.pt":
                     old.unlink()
@@ -189,6 +226,12 @@ def main(argv=None):
     parser.add_argument("--slice-layers", type=int, default=3, help="with --repo: layers per streamed slice")
     parser.add_argument("--cache-dir", help="with --repo: Hugging Face cache directory for the streamed shards")
     parser.add_argument("--resume-dir", help="with --repo: save activations after each slice here and resume from them")
+    parser.add_argument("--path", choices=("prefill", "decode"), default="prefill",
+                        help="with --repo: run settings as one batch per window, or token by token through the "
+                             "KV cache as decode does (the fp32 reference always runs as one batch)")
+    parser.add_argument("--prefill-tokens", type=int, default=0,
+                        help="with --path decode: tokens per window sent as one prefill batch first")
+    parser.add_argument("--stage-ranges", help="with --repo: production stage layout; wire casts only at its boundaries")
     parser.add_argument("--model", default="")
     parser.add_argument("--revision", default="")
     parser.add_argument("--stages", type=int, default=4)
@@ -208,10 +251,12 @@ def main(argv=None):
         tokens = corpus_windows(tokenizer, args.windows, args.window)
         settings = [parse_setting(t) for t in filter(None, args.settings.split(","))]
         rows, ranges = run_streamed(args.repo, args.revision, settings, tokens, args.threads, args.slice_layers,
-                                    args.cache_dir, log=lambda m: print(m, flush=True), resume_dir=args.resume_dir)
+                                    args.cache_dir, log=lambda m: print(m, flush=True), resume_dir=args.resume_dir,
+                                    path=args.path, prefill_tokens=args.prefill_tokens, stage_ranges=args.stage_ranges)
         for row in rows:
             print(json.dumps(row), flush=True)
         report = {"model": args.model or args.repo, "revision": args.revision, "ranges": ranges, "streamed": True,
+                  "path": args.path, "prefill_tokens": args.prefill_tokens, "stage_ranges": args.stage_ranges,
                   "corpus": {"repo": CORPUS[0], "revision": CORPUS[1], "file": CORPUS[2],
                              "windows": args.windows, "window_tokens": args.window},
                   "torch": torch.__version__, "threads": args.threads, "rows": rows}
