@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 import torch
-from safetensors.torch import load_file
 
 from pipeline.model import ModelConfig, Rotary, Stage
 
@@ -54,29 +53,87 @@ def quantize(stage, quant):
     return torch.ao.quantization.quantize_dynamic(stage, spec, dtype=torch.qint8)
 
 
+def file_sha256(path, block=1 << 24):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while chunk := handle.read(block):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def load_stage(directory, dtype="f32", quant=None, verify=True):
-    """Return (stage module, manifest). quant: None or "int8-dynamic"."""
+    """Return (stage module, manifest) for a directory written by pipeline.split."""
+    from safetensors import safe_open
     directory = Path(directory)
     manifest = json.loads((directory / "stage.json").read_text())
     weights = directory / manifest["weights"]
-    if verify:
-        digest = hashlib.sha256(weights.read_bytes()).hexdigest()
-        if digest != manifest["sha256"]:
-            raise ValueError(f"{weights} does not match its manifest digest")
+    if verify and file_sha256(weights) != manifest["sha256"]:
+        raise ValueError(f"{weights} does not match its manifest digest")
     config = ModelConfig(manifest["config"])
-    with torch.device("meta"):
-        stage = Stage(config, manifest["start"], manifest["end"])
-    state = {name: tensor.clone() if tensor.dtype == DTYPES[dtype] else tensor.to(DTYPES[dtype])
-             for name, tensor in load_file(weights).items()}
-    missing = set(stage.state_dict()) - set(state)
+    with safe_open(weights, "pt") as handle:
+        stored = set(handle.keys())
+
+    def read(stored_names):
+        with safe_open(weights, "pt") as handle:
+            return {name: handle.get_tensor(name) for name in stored_names}
+    return assemble(config, manifest["start"], manifest["end"], {n: n for n in stored}, read, dtype, quant), manifest
+
+
+def groups(names):
+    """Stage parameters grouped by top-level module (embed_tokens, layers.N, norm, lm_head), in order."""
+    out = {}
+    for local in names:
+        parts = local.split(".")
+        out.setdefault(".".join(parts[:2]) if parts[0] == "layers" else parts[0], []).append(local)
+    return out
+
+
+def assemble(config, start, end, names, read, dtype="f32", quant=None):
+    """Build a stage one module at a time so peak memory stays near the final stage size.
+
+    names maps each stage parameter to its stored tensor name; read(stored names) returns
+    {stored name: tensor} and should release its files afterwards, so memory-mapped pages of
+    tensors already used do not stay resident.
+    With a weight-only quantization (int8w, int4-gN), each decoder layer is quantized as soon
+    as it is read, so at most one layer is held in its source dtype. Other modes quantize the
+    whole stage after loading, as before.
+    """
+    from pipeline import quant as weight_only
+    from pipeline.model import tensor_names
+    target = DTYPES[dtype]
+    expected = tensor_names(config, start, end)
+    missing = set(expected) - set(names)
     if missing:
         raise ValueError(f"stage weights are missing {sorted(missing)[:5]}")
-    stage.load_state_dict(state, assign=True, strict=True)
+    bounded = bool(quant) and weight_only.describe(quant) is not None
+    with torch.device("meta"):
+        stage = Stage(config, start, end)
+    for group, members in groups(expected).items():
+        module = stage.get_submodule(group)
+        state, tensors = {}, read([names[local] for local in members])
+        for local in members:
+            # Copy into process memory: a memory-mapped weight can be evicted and re-read.
+            # With weight-only quantization, keep the source dtype until each matrix is quantized.
+            tensor = tensors[names[local]]
+            want = tensor.dtype if bounded else target
+            state[local[len(group) + 1:]] = tensor.clone() if tensor.dtype == want else tensor.to(want)
+        module.load_state_dict(state, assign=True, strict=True)
+        del state, tensors, tensor
+        if bounded:
+            body, head = weight_only.describe(quant)
+            if group == "lm_head":
+                stage.lm_head = head(stage.lm_head) if head else stage.lm_head.to(target)
+            else:
+                weight_only.apply(module, quant)
+                module.to(target)  # norms, embeddings and the MoE router; packed integers are untouched
     stage.rotary = Rotary(config.head_dim, config.rope_theta)  # built on meta above
     stage.eval()
-    stage.compute_dtype = DTYPES[dtype]
-    return quantize(prefill_mode(stage, dtype, os.environ.get("STAGE_PREFILL", "auto")) if not quant else stage,
-                    quant), manifest
+    stage.compute_dtype = target
+    if bounded:
+        return stage
+    if quant:
+        return quantize(stage, quant).to(target)
+    return prefill_mode(stage, dtype, os.environ.get("STAGE_PREFILL", "auto"))
 
 
 def load_from_dir(source, ranges, index, dtype="f32", quant=None):
@@ -120,26 +177,13 @@ def _load_slice(fetch, repo, revision, ranges, index, dtype, quant):
     by_file = {}
     for local, name in names.items():
         by_file.setdefault(weight_map[name], []).append((local, name))
-    state = {}
-    for file, items in sorted(by_file.items()):
-        with safe_open(fetch(file), "pt") as handle:
-            for local, name in items:
-                tensor = handle.get_tensor(name)
-                # Copy into process memory: a memory-mapped weight can be evicted and re-read.
-                # With quantization, keep the source dtype until each matrix is quantized,
-                # so peak memory stays near the stage's final size.
-                target = tensor.dtype if quant else DTYPES[dtype]
-                state[local] = tensor.clone() if tensor.dtype == target else tensor.to(target)
-    with torch.device("meta"):
-        stage = Stage(config, start, end)
-    stage.load_state_dict(state, assign=True, strict=True)
-    stage.rotary = Rotary(config.head_dim, config.rope_theta)
-    stage.eval()
-    stage.compute_dtype = DTYPES[dtype]
-    if quant:
-        stage = quantize(stage, quant).to(DTYPES[dtype])  # norms and embeddings; packed ints are untouched
-    else:
-        stage = prefill_mode(stage, dtype, os.environ.get("STAGE_PREFILL", "auto"))
+    def read(stored_names):
+        out = {}
+        for file in sorted({weight_map[name] for name in stored_names}):
+            with safe_open(fetch(file), "pt") as handle:
+                out.update((name, handle.get_tensor(name)) for name in stored_names if weight_map[name] == file)
+        return out
+    stage = assemble(config, start, end, names, read, dtype, quant)
     manifest = {"format": 1, "model": repo, "revision": f"{revision}:{ranges}", "stage": index,
                 "stages": len(layout), "start": start, "end": end, "layers": config.layers,
                 "files": sorted(by_file), "config": raw}

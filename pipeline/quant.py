@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 
 SMALL_BATCH = 8  # bf16-stored layers: rows at or below this use the bf16 kernel
+QUANT_BLOCK_ROWS = 8192  # rows quantized at a time
 INT8_KERNEL_ROWS = 256  # int8 layers: the packed kernel beats dequantize + fp32 GEMM up to here
 from torch import nn
 
@@ -22,9 +23,14 @@ class Int8WeightLinear(nn.Module):
 
     def __init__(self, linear):
         super().__init__()
-        weight = linear.weight.detach().float()
-        scale = (weight.abs().amax(1) / 127).clamp(min=1e-10)
-        self.register_buffer("qweight", torch.round(weight / scale[:, None]).clamp(-127, 127).to(torch.int8))
+        weight = linear.weight.detach()
+        qweight = torch.empty(weight.shape, dtype=torch.int8)
+        scale = torch.empty(weight.shape[0], dtype=torch.float32)
+        for row in range(0, weight.shape[0], QUANT_BLOCK_ROWS):  # bounded fp32 temporaries for large heads
+            block = weight[row:row + QUANT_BLOCK_ROWS].float()
+            scale[row:row + len(block)] = (block.abs().amax(1) / 127).clamp(min=1e-10)
+            qweight[row:row + len(block)] = torch.round(block / scale[row:row + len(block), None]).clamp(-127, 127)
+        self.register_buffer("qweight", qweight)
         self.register_buffer("scale", scale)
         self.bias = None if linear.bias is None else nn.Parameter(linear.bias.detach().clone(), requires_grad=False)
         self.out_features = weight.shape[0]
@@ -96,8 +102,8 @@ def apply(stage, mode):
     body, head = describe(mode)
     for parent_name, parent in list(stage.named_modules()):
         for child_name, child in list(parent.named_children()):
-            if not isinstance(child, nn.Linear):
-                continue
+            if not isinstance(child, nn.Linear) or child_name == "gate":
+                continue  # an MoE router stays in the stage dtype: int8 scores could pick other experts
             full = f"{parent_name}.{child_name}" if parent_name else child_name
             factory = head if full == "lm_head" else body
             if factory is not None:

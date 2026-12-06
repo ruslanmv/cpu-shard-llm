@@ -14,9 +14,9 @@ OllaBridge ── HTTPS /v1 ──► stage 0 (embed, layers 0–a, API, coordin
 
 | File | Role |
 |---|---|
-| [`pipeline/model.py`](../pipeline/model.py) | Llama, Qwen2, Qwen3, and Mistral decoder stages in PyTorch, written to match the Hugging Face reference math. Per-session KV cache. |
+| [`pipeline/model.py`](../pipeline/model.py) | Llama, Qwen2, Qwen3, Qwen3-MoE, and Mistral decoder stages in PyTorch, written to match the Hugging Face reference math, including top-k expert routing. Per-session KV cache. |
 | [`pipeline/split.py`](../pipeline/split.py) | Splits a safetensors checkpoint into stage directories, each with only its tensors and a manifest with revision, layer range, and SHA-256. Balances by layer count, memory, or decode compute (layers plus output head). |
-| [`pipeline/runtime_stage.py`](../pipeline/runtime_stage.py) | Loads a stage from a split directory, or directly from a pinned Hub revision by downloading only the shard files it needs. Copies weights into process memory. |
+| [`pipeline/runtime_stage.py`](../pipeline/runtime_stage.py) | Loads a stage from a split directory, or directly from a pinned Hub revision by downloading only the shard files it needs. Builds the stage one module at a time: each decoder layer is read, quantized (int8w, int4), and released before the next, so peak memory stays near the final stage size. |
 | [`pipeline/quant.py`](../pipeline/quant.py) | Weight-only int8 and int4 linear layers, and bf16-stored layers that run large matmuls in fp32 on CPUs without native bf16. |
 | [`pipeline/runtime.py`](../pipeline/runtime.py) | Stage runtime (`/v1/forward`, `/v1/chain`) and the coordinator: chunked prefill, decode, replay after state loss, and greedy speculative decoding. |
 | [`pipeline/serve.py`](../pipeline/serve.py) | Process entry point. `stage` serves a middle or last stage. `coordinator` serves stage 0 plus `/v1/models`, `/v1/chat/completions` (JSON and SSE), `/v1/pipeline`, and `/health`. |
@@ -182,6 +182,21 @@ More stages do raise throughput under concurrent requests, because different req
 - **Best four-Space pipeline:** int8w on the measured layout with bf16 activations, at 2.2–2.5 tok/s and 6.7 tok/s aggregate at 4 concurrent requests.
 - **Against the GPU:** single-GPU bf16 decodes 10× faster than the best CPU setting and answers a short prompt in 30 ms instead of 1.4–2 s.
 
+### Capacity: Qwen3-14B bf16 on four Spaces
+
+Qwen3-14B (`40c0698`) in bf16 is about 29.5 GB of weights, almost twice one Space's 16 GB limit. On December 6, four CPU Basic Spaces loaded it with the layout 0-11, 11-22, 22-32, 32-40. Readiness verified one revision and the full layout, and the chain served a chat request through the OpenAI API ([`capacity-qwen3-14b-attempt2.json`](../results/pipeline/capacity-qwen3-14b-attempt2.json)).
+
+| Stage | Layers | Resident | Peak RSS | Load |
+|---|---|---|---|---|
+| 0 (embedding, API) | 0–11 | 7.72 GB | 10.70 GB | 53 s |
+| 1 | 11–22 | 7.16 GB | 10.69 GB | 30 s |
+| 2 | 22–32 | 6.64 GB | 9.43 GB | 28 s |
+| 3 (head) | 32–40 | 6.80 GB | 9.68 GB | 32 s |
+
+- **One measured request** (14 prompt tokens, thinking off): 30.9 s to the first token and 0.40 tok/s decode. Decode compute is 0.49–0.71 s per stage, consistent with reading all 29.5 GB of bf16 weights once per token on 2-vCPU hosts. The ZeroGPU reference reaches 23.9 tok/s.
+- **Benchmark blocked.** The benchmark could not run: after the first request, Space-to-Space calls got HTTP 429 from the Hugging Face ingress for at least 7 minutes. Readiness turned that into 503 `pipeline_unavailable` for clients, as designed. Authenticating those calls with a read token in `STAGE_NEXT_HF_TOKEN` is the next step.
+- **Verdict.** Capacity is shown: four Spaces serve a model that no single Space can hold. A dense 14B in bf16 is far from interactive, as the model table predicted.
+
 ### Which models are worth splitting across Spaces
 
 The measurements give the rule:
@@ -193,9 +208,9 @@ The table below is an estimate from those per-Space rates, not a measurement.
 | Model class | Example | Int8 weights | Spaces | Expected decode | Verdict |
 |---|---|---|---|---|---|
 | Dense, up to about 8B | Qwen3-4B, Llama-3.1-8B | 4–9 GB | 1 | 2–4 tok/s | Do not shard. Run one replica per Space. |
-| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1 tok/s | Fits only when split, but too slow to be interactive |
+| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1 tok/s | Fits only when split, but too slow to be interactive. bf16 on four Spaces measured 0.40 tok/s (see above) |
 | Dense, 32B | Qwen3-32B | about 34 GB | 3–4 | about 0.4 tok/s | Not worth it |
-| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 2–3 tok/s** | **Best candidate** |
+| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 1.2–1.4 tok/s projected** (revised from 2–3) | **Best candidate**; execution now implemented |
 | Mixture of experts, about 3.6B active | gpt-oss-20b (21B total) | about 13 GB (MXFP4) | 1–2 | about 3 tok/s | Borderline: may fit one Space with a short context |
 
 Splitting fits Qwen3-30B-A3B best:
@@ -205,6 +220,25 @@ Splitting fits Qwen3-30B-A3B best:
   - Mixture-of-experts layers (router plus top-8 of 128 experts) in `pipeline/model.py`, with int8w experts.
   - Running llama.cpp's own RPC backend between Spaces through the HTTPS transport. This reuses the GGUF kernels, which were 1.6× faster here.
 - Both must first pass the quality floor locally with `pipeline.quality`.
+
+**Mixture-of-experts execution (implemented, local only).** `pipeline/model.py` runs Qwen3-MoE layers: an fp router with softmax and top-k routing, renormalized weights, dense layers listed in `mlp_only_layers`, and per-expert MLPs. Only the experts a batch selects are computed. Four stages of a tiny Qwen3-MoE checkpoint match unsharded `transformers` exactly (maximum logit difference 0.0, identical greedy tokens); this runs in CI. With int8w the router stays in the stage dtype, so quantization cannot change which experts are chosen.
+
+**Memory-bounded loading.** Stages are assembled one decoder layer at a time, and each layer's shard files are closed before the next is read. Measured peak RSS for one Qwen3-4B stage, loaded from the full checkpoint (local):
+
+| Stage, setting | Before | After | Final stage tensors |
+|---|---|---|---|
+| stage 1 of 4, int8w | 3.72 GB | 1.65 GB | 0.85 GB |
+| stage 3 of 4 (with head), int8w | 6.97 GB | 2.63 GB | 1.12 GB |
+| stage 3 of 4 (with head), bf16 | 3.76 GB | 3.25 GB | 2.23 GB |
+
+Int8 quantization now works in blocks of 8,192 rows, so the 151,936-row output head no longer needs several full fp32 copies. For Qwen3-30B-A3B int8w, a quarter of the weights is about 7.6 GB, and loading adds about one bf16 layer (about 1.2 GB), within a Space's 16 GB.
+
+**Revised speed projection for Qwen3-30B-A3B, not a measurement.**
+- **Local microbenchmark** (2 threads, the real layer shapes: hidden 2048, 128 experts, top 8, expert width 768): one int8w decoder layer decodes in 6.1 ms, 5.0 ms of it in the experts. The int8 output head takes 28.6 ms.
+- **Calibration.** The same method extrapolates one Qwen3-14B bf16 layer to 1.0 s per token, against 2.35 s measured on four Spaces, so Spaces are about 2.2 times slower than this machine.
+- **Result.** That gives about 0.7 s of compute per token across four Spaces, or **about 1.2–1.4 tok/s** after three network hops: below the 2–3 tok/s hypothesis, and not interactive.
+- **Bottleneck.** The experts run memory-bound in the per-expert PyTorch path. bf16 and int8w decode at the same speed, so the int8 kernel brings no gain at these small shapes.
+- **Next options.** Faster expert kernels, for example GGUF MoE kernels through llama.cpp RPC over the stage transport, or fewer stages: two or three Spaces at about 4-bit, if quality holds. Measure before deploying.
 
 ## Research tooling
 

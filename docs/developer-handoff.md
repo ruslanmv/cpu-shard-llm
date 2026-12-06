@@ -41,15 +41,23 @@ This work used only local processes; no hosted Space was woken or changed. See [
 - **Speculative decoding stays opt-in** until the live stage-0 disconnects are explained; capture the Space logs on the next run that enables it.
 - **Evidence.** The four-stage SmolLM2 smoke test passed the OllaBridge verifier, directly and through the OllaBridge Cloud adapter. The local failure runs are listed in the [correctness table](pipeline.md#correctness).
 
-## Next milestone: Qwen3-14B bf16 across four CPU Spaces
+## Qwen3-14B bf16 capacity test: capacity shown, benchmark blocked by ingress 429
 
-The goal is to show that four CPU Basic Spaces can serve a checkpoint whose weights (about 29.5 GB in bf16, 40 layers, revision `40c069824f4251a91eefaf281ebe4c544efd3e18`) exceed one Space's memory budget. Use short prompts and a short context (`CPU_MESH_MAX_CONTEXT` of 1024 or less), the layout `STAGE_RANGES=0-11,11-22,22-32,32-40`, and thinking off.
-- **GPU reference.** ZeroGPU bf16 with thinking off reached 23.9 tok/s, 46 ms TTFT, and 24/24 QA ([`reference-zerogpu-qwen3-14b-bf16.json`](../results/pipeline/reference-zerogpu-qwen3-14b-bf16.json)).
-- **First attempt.** All four stages loaded; stage 3 measured 7.28 GB RSS with a 10.11 GB peak. Calls between Spaces then failed with HTTP 429 from the Hugging Face ingress. The next run needs a read-only token in each stage's `STAGE_NEXT_HF_TOKEN` secret (`StageClient` sends it as a Bearer token; `deploy.py up` stores it when the variable is set). Record: [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). Rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt).
-- **Approval.** Get the operator's approval before waking or changing any hosted Space. Pause every Space after the run.
-- **Acceptance.** `/v1/pipeline` reports ready with the expected layout. The OllaBridge verifier passes. Greedy output matches the GPU reference on the fixed prompts within the agreed quality target. Record per-stage peak memory, TTFT, and decode rate.
+On December 6, four live CPU Basic Spaces loaded Qwen3-14B bf16 (about 29.5 GB, layout 0-11,11-22,22-32,32-40). Each stage held 6.6–7.7 GB resident, with a peak of 9.4–10.7 GB. The verified chain served a request: 30.9 s TTFT for 14 prompt tokens and 0.40 tok/s decode. The GPU reference reaches 23.9 tok/s and 24/24 QA.
 
-After that, evaluate Qwen3-30B-A3B-Instruct-2507, once mixture-of-experts execution in `pipeline/model.py` and memory-bounded weight loading exist. The projected 2–3 tok/s is a hypothesis to test, not a result.
+After that first request, the Hugging Face ingress answered Space-to-Space calls with HTTP 429 for at least 7 minutes, and readiness returned 503. Records: [`capacity-qwen3-14b-attempt2.json`](../results/pipeline/capacity-qwen3-14b-attempt2.json), and attempt 1 in [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). The Spaces are paused.
+
+**To finish:** the operator stores a read-only token as the `STAGE_NEXT_HF_TOKEN` secret on `cpu-shard-pipe-0`, `-1`, and `-2`, in Space settings or with `STAGE_NEXT_HF_TOKEN=... deploy.py up --apply`. Then rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt) and pause the Spaces. Get approval before waking them.
+
+## Next milestone: Qwen3-30B-A3B
+
+Mixture-of-experts execution and memory-bounded loading are implemented and tested locally; see [pipeline.md](pipeline.md#which-models-are-worth-splitting-across-spaces).
+- **Projection.** A local microbenchmark, calibrated against the 14B Space run, projects about 1.2–1.4 tok/s for int8w on four Spaces, below the 2–3 tok/s hypothesis.
+- **Before deploying:**
+  1. Pass the quality floor with `pipeline.quality` on the real checkpoint. This needs about 61 GB of bf16 weights on local disk; it can run one stage at a time.
+  2. Measure one real stage's load peak and decode time locally.
+  3. Decide whether to try faster expert kernels first: llama.cpp MoE kernels over the stage transport, or about 4-bit on fewer Spaces.
+- **Live run.** It needs the `STAGE_NEXT_HF_TOKEN` fix and the operator's approval.
 
 ## First change for the Spaces target (original plan)
 

@@ -103,6 +103,99 @@ class TestSplitAndParity(unittest.TestCase):
             load_stage(bad)
 
 
+MOE = {**TINY, "moe_intermediate_size": 32, "num_experts": 8, "num_experts_per_tok": 2, "norm_topk_prob": True,
+       "mlp_only_layers": [1], "decoder_sparse_step": 1, "initializer_range": 0.2}
+
+
+class TestMixtureOfExperts(unittest.TestCase):
+    """Qwen3-MoE stages: routed experts, a dense layer in between, and int8w with an fp router."""
+
+    @classmethod
+    def setUpClass(cls):
+        from transformers import AutoConfig, AutoModelForCausalLM
+        cls.tmp = tempfile.TemporaryDirectory()
+        torch.manual_seed(0)
+        config = AutoConfig.for_model("qwen3_moe", **MOE, tie_word_embeddings=False)
+        cls.reference = AutoModelForCausalLM.from_config(config, dtype=torch.float32).eval()
+        cls.source = Path(cls.tmp.name) / "moe"
+        cls.reference.save_pretrained(cls.source)
+        splitter.split(cls.source, Path(cls.tmp.name) / "s", 4, balance="layers", model="tiny/moe", revision=SHA)
+        cls.stages = [load_stage(Path(cls.tmp.name) / "s" / f"stage-{i}")[0] for i in range(4)]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_four_moe_stages_match_unsharded_transformers(self):
+        from pipeline.model import MLP, SparseMoE
+        kinds = [type(layer.mlp) for stage in self.stages for layer in stage.layers]
+        self.assertEqual(kinds, [SparseMoE, MLP, SparseMoE, SparseMoE, SparseMoE, SparseMoE])
+        tokens = torch.randint(3, 300, (1, 23), generator=torch.Generator().manual_seed(1))
+        with torch.inference_mode():
+            expected = self.reference(tokens).logits
+            got = chained(self.stages, tokens, [s.new_cache() for s in self.stages], logits_for="all")
+            torch.testing.assert_close(got, expected, rtol=1e-5, atol=1e-5)
+            reference = self.reference.generate(tokens, max_new_tokens=16, do_sample=False, eos_token_id=None,
+                                                pad_token_id=0)[0, 23:].tolist()
+            caches, x, out = [s.new_cache() for s in self.stages], tokens, []
+            for _ in range(16):  # one-token decode steps take the ungrouped expert path
+                token = int(chained(self.stages, x, caches)[0, -1].argmax())
+                out.append(token)
+                x = torch.tensor([[token]])
+        self.assertEqual(out, reference)
+        self.assertGreater(len(set(out)), 4)
+
+    def test_int8w_keeps_the_router_in_full_precision(self):
+        from pipeline.quant import Int8WeightLinear
+        from pipeline.runtime_stage import load_from_dir
+        stage, manifest = load_from_dir(self.source, "0-2,2-4,4-6", 1, quant="int8w")
+        moe = stage.layers[0].mlp
+        self.assertIsInstance(moe.gate, torch.nn.Linear)
+        self.assertIsInstance(moe.experts[0].down_proj, Int8WeightLinear)
+        self.assertEqual(manifest["revision"], "local:0-2,2-4,4-6")
+
+
+class TestBoundedLoading(unittest.TestCase):
+    """Stages are assembled one module at a time, and quantized as they are read."""
+
+    def test_reads_one_module_at_a_time_and_quantizes_before_the_next(self):
+        from pipeline.model import tensor_names
+        from pipeline.quant import Int8WeightLinear
+        from pipeline.runtime_stage import assemble
+        from safetensors import safe_open
+        with tempfile.TemporaryDirectory() as tmp:
+            tiny_checkpoint(Path(tmp) / "m", "qwen3")
+            config = ModelConfig.load(Path(tmp) / "m" / "config.json")
+            names = tensor_names(config, 4, 6)
+            reads, stage_box = [], []
+
+            def read(stored):
+                if stage_box:  # every layer read so far is already int8
+                    raw = [m for m in stage_box[0].modules() if type(m) is torch.nn.Linear
+                           and m.weight.device.type != "meta"]
+                    self.assertEqual(raw, [])
+                reads.append(sorted(stored))
+                with safe_open(Path(tmp) / "m" / "model.safetensors", "pt") as handle:
+                    return {name: handle.get_tensor(name) for name in stored}
+
+            import pipeline.runtime_stage as rs
+            original = rs.Stage
+
+            def capture(*args):
+                stage_box.append(original(*args))
+                return stage_box[0]
+            rs.Stage = capture
+            try:
+                stage = assemble(config, 4, 6, names, read, quant="int8w")
+            finally:
+                rs.Stage = original
+        self.assertEqual(len(reads), 4)  # layer 4, layer 5, final norm, head (tied to the embedding)
+        self.assertTrue(all(n.startswith("model.layers.4.") for n in reads[0]))
+        self.assertTrue(all(n.startswith("model.layers.5.") for n in reads[1]))
+        self.assertEqual(reads[2:], [["model.norm.weight"], ["model.embed_tokens.weight"]])
+        self.assertIsInstance(stage.lm_head, Int8WeightLinear)
+
+
 class TestPartition(unittest.TestCase):
     def test_minimizes_the_largest_stage(self):
         costs = [1, 1, 1, 1, 1, 1, 1, 1]
