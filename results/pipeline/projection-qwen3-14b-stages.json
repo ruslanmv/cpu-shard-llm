@@ -1,0 +1,131 @@
+{
+ "profile": "results/pipeline/profile-qwen3-14b-stages.json",
+ "repo": "Qwen/Qwen3-14B",
+ "revision": "40c069824f4251a91eefaf281ebe4c544efd3e18",
+ "max_tokens": 32,
+ "hop_model_ms": {
+  "8KiB": 6.7,
+  "4MiB": 67.6
+ },
+ "layouts": [
+  {
+   "setting": "bf16",
+   "ranges": "0-11,11-22,22-32,32-40",
+   "stages": 4,
+   "calibration": {
+    "decode": 1.74,
+    "prefill": 1.2
+   },
+   "peak_rss_gb": [
+    9.6,
+    8.08,
+    7.4,
+    8.51
+   ],
+   "rss_after_load_gb": [
+    8.96,
+    7.44,
+    6.76,
+    6.99
+   ],
+   "prompts": {
+    "23": {
+     "local_prefill_ms": 25545.5,
+     "local_decode_ms": 1347.8,
+     "space_ttft_ms": 30685,
+     "space_decode_ms_per_token": 2365.3,
+     "space_decode_tok_s": 0.423,
+     "hop_share_of_decode": 0.009,
+     "inter_stage_calls": 96
+    },
+    "590": {
+     "local_prefill_ms": 112011.6,
+     "local_decode_ms": 1344.6,
+     "space_ttft_ms": 134717,
+     "space_decode_ms_per_token": 2359.9,
+     "space_decode_tok_s": 0.424,
+     "hop_share_of_decode": 0.009,
+     "inter_stage_calls": 99
+    }
+   }
+  },
+  {
+   "setting": "int8w",
+   "ranges": "0-11,11-22,22-32,32-40",
+   "stages": 4,
+   "calibration": {
+    "decode": 1.1,
+    "prefill": 1.1
+   },
+   "peak_rss_gb": [
+    8.51,
+    5.47,
+    5.14,
+    5.83
+   ],
+   "rss_after_load_gb": [
+    6.9,
+    3.87,
+    3.54,
+    3.65
+   ],
+   "prompts": {
+    "23": {
+     "local_prefill_ms": 7017.2,
+     "local_decode_ms": 925.5,
+     "space_ttft_ms": 7749,
+     "space_decode_ms_per_token": 1038.3,
+     "space_decode_tok_s": 0.963,
+     "hop_share_of_decode": 0.019,
+     "inter_stage_calls": 96
+    },
+    "590": {
+     "local_prefill_ms": 119757.0,
+     "local_decode_ms": 974.3,
+     "space_ttft_ms": 132036,
+     "space_decode_ms_per_token": 1091.9,
+     "space_decode_tok_s": 0.916,
+     "hop_share_of_decode": 0.018,
+     "inter_stage_calls": 99
+    }
+   }
+  },
+  {
+   "setting": "int8w",
+   "ranges": "0-20,20-40",
+   "stages": 2,
+   "calibration": {
+    "decode": 1.1,
+    "prefill": 1.1
+   },
+   "peak_rss_gb": [
+    11.44,
+    9.75
+   ],
+   "rss_after_load_gb": [
+    9.83,
+    7.47
+   ],
+   "prompts": {
+    "23": {
+     "local_prefill_ms": 6887.1,
+     "local_decode_ms": 999.1,
+     "space_ttft_ms": 7586,
+     "space_decode_ms_per_token": 1105.8,
+     "space_decode_tok_s": 0.904,
+     "hop_share_of_decode": 0.006,
+     "inter_stage_calls": 32
+    },
+    "590": {
+     "local_prefill_ms": 113500.4,
+     "local_decode_ms": 900.0,
+     "space_ttft_ms": 124951,
+     "space_decode_ms_per_token": 996.7,
+     "space_decode_tok_s": 1.003,
+     "hop_share_of_decode": 0.007,
+     "inter_stage_calls": 33
+    }
+   }
+  }
+ ]
+}

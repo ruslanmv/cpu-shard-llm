@@ -1,0 +1,60 @@
+{
+ "model": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+ "revision": "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe",
+ "ranges": "0-2,2-4,4-6,6-8,8-10,10-12,12-14,14-16,16-18,18-20,20-22,22-24,24-26,26-28,28-30,30-32,32-34,34-36,36-38,38-40,40-42,42-44,44-46,46-48",
+ "streamed": true,
+ "path": "decode",
+ "prefill_tokens": 0,
+ "stage_ranges": "0-12,12-24,24-36,36-48",
+ "corpus": {
+  "repo": "Salesforce/wikitext",
+  "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "file": "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+  "windows": 6,
+  "window_tokens": 512
+ },
+ "torch": "2.15.0+cpu",
+ "threads": 4,
+ "rows": [
+  {
+   "setting": "f32",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 8.0705,
+   "top1_agreement": 1.0,
+   "mean_kl": 0.0,
+   "seconds": 101.5
+  },
+  {
+   "setting": "bf16",
+   "dtype": "bf16",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 8.0839,
+   "top1_agreement": 0.97847,
+   "mean_kl": 0.001717,
+   "seconds": 864.2
+  },
+  {
+   "setting": "int8w+wire-bf16",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "bf16",
+   "perplexity": 8.1017,
+   "top1_agreement": 0.96804,
+   "mean_kl": 0.003798,
+   "seconds": 700.2
+  },
+  {
+   "setting": "q8_0-sim+wire-bf16",
+   "dtype": "f32",
+   "quant": "q8_0-sim",
+   "wire": "bf16",
+   "perplexity": 8.1106,
+   "top1_agreement": 0.97065,
+   "mean_kl": 0.002848,
+   "seconds": 1292.9
+  }
+ ]
+}

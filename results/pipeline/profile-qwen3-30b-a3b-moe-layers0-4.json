@@ -1,0 +1,255 @@
+{
+ "repo": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+ "revision": "0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe",
+ "ranges": "0-4,4-48",
+ "index": 0,
+ "threads": 2,
+ "context": 512,
+ "steps": 32,
+ "torch": "2.15.0+cpu",
+ "rows": [
+  {
+   "setting": "int8w",
+   "layers": [
+    0,
+    4
+   ],
+   "moe_layers": 4,
+   "load_s": 26.3,
+   "decode_ms_median": 31.14,
+   "decode_ms_per_layer": 7.79,
+   "parts_ms": {
+    "experts": 20.29,
+    "attention": 9.2,
+    "norm": 0.81,
+    "router": 0.28,
+    "other": 0.07,
+    "embedding": 0.04
+   },
+   "top_ops": [
+    {
+     "op": "aten::_weight_int8pack_mm",
+     "calls_per_step": 112,
+     "self_ms_per_step": 23.843
+    },
+    {
+     "op": "aten::_scaled_dot_product_flash_attention_for_cpu",
+     "calls_per_step": 4,
+     "self_ms_per_step": 1.494
+    },
+    {
+     "op": "aten::copy_",
+     "calls_per_step": 377,
+     "self_ms_per_step": 0.579
+    },
+    {
+     "op": "aten::_to_copy",
+     "calls_per_step": 369,
+     "self_ms_per_step": 0.548
+    },
+    {
+     "op": "aten::mul",
+     "calls_per_step": 113,
+     "self_ms_per_step": 0.291
+    },
+    {
+     "op": "aten::to",
+     "calls_per_step": 459,
+     "self_ms_per_step": 0.266
+    },
+    {
+     "op": "aten::empty_strided",
+     "calls_per_step": 377,
+     "self_ms_per_step": 0.261
+    },
+    {
+     "op": "aten::mm",
+     "calls_per_step": 4,
+     "self_ms_per_step": 0.209
+    },
+    {
+     "op": "aten::select",
+     "calls_per_step": 70,
+     "self_ms_per_step": 0.148
+    },
+    {
+     "op": "aten::reshape",
+     "calls_per_step": 233,
+     "self_ms_per_step": 0.144
+    },
+    {
+     "op": "aten::sum",
+     "calls_per_step": 20,
+     "self_ms_per_step": 0.144
+    },
+    {
+     "op": "aten::mean",
+     "calls_per_step": 16,
+     "self_ms_per_step": 0.123
+    }
+   ]
+  },
+  {
+   "setting": "bf16",
+   "layers": [
+    0,
+    4
+   ],
+   "moe_layers": 4,
+   "load_s": 2.5,
+   "decode_ms_median": 32.44,
+   "decode_ms_per_layer": 8.11,
+   "parts_ms": {
+    "experts": 22.04,
+    "attention": 9.76,
+    "norm": 0.94,
+    "router": 0.34,
+    "other": 0.04,
+    "embedding": 0.03
+   },
+   "top_ops": [
+    {
+     "op": "aten::mm",
+     "calls_per_step": 116,
+     "self_ms_per_step": 31.736
+    },
+    {
+     "op": "aten::_scaled_dot_product_flash_attention_for_cpu",
+     "calls_per_step": 4,
+     "self_ms_per_step": 1.171
+    },
+    {
+     "op": "aten::mul",
+     "calls_per_step": 113,
+     "self_ms_per_step": 0.878
+    },
+    {
+     "op": "aten::t",
+     "calls_per_step": 116,
+     "self_ms_per_step": 0.443
+    },
+    {
+     "op": "aten::linear",
+     "calls_per_step": 116,
+     "self_ms_per_step": 0.434
+    },
+    {
+     "op": "aten::matmul",
+     "calls_per_step": 116,
+     "self_ms_per_step": 0.393
+    },
+    {
+     "op": "aten::silu",
+     "calls_per_step": 32,
+     "self_ms_per_step": 0.345
+    },
+    {
+     "op": "aten::as_strided",
+     "calls_per_step": 276,
+     "self_ms_per_step": 0.327
+    },
+    {
+     "op": "aten::transpose",
+     "calls_per_step": 156,
+     "self_ms_per_step": 0.256
+    },
+    {
+     "op": "aten::copy_",
+     "calls_per_step": 83,
+     "self_ms_per_step": 0.176
+    },
+    {
+     "op": "aten::add_",
+     "calls_per_step": 32,
+     "self_ms_per_step": 0.176
+    },
+    {
+     "op": "aten::select",
+     "calls_per_step": 70,
+     "self_ms_per_step": 0.169
+    }
+   ]
+  },
+  {
+   "setting": "bf16/int8w",
+   "layers": [
+    0,
+    4
+   ],
+   "moe_layers": 4,
+   "load_s": 19.7,
+   "decode_ms_median": 30.59,
+   "decode_ms_per_layer": 7.65,
+   "parts_ms": {
+    "experts": 20.2,
+    "attention": 8.97,
+    "norm": 0.98,
+    "router": 0.49,
+    "embedding": 0.05,
+    "other": 0.01
+   },
+   "top_ops": [
+    {
+     "op": "aten::_weight_int8pack_mm",
+     "calls_per_step": 112,
+     "self_ms_per_step": 24.153
+    },
+    {
+     "op": "aten::_scaled_dot_product_flash_attention_for_cpu",
+     "calls_per_step": 4,
+     "self_ms_per_step": 1.207
+    },
+    {
+     "op": "aten::mul",
+     "calls_per_step": 113,
+     "self_ms_per_step": 0.491
+    },
+    {
+     "op": "aten::mm",
+     "calls_per_step": 4,
+     "self_ms_per_step": 0.44
+    },
+    {
+     "op": "aten::to",
+     "calls_per_step": 459,
+     "self_ms_per_step": 0.256
+    },
+    {
+     "op": "aten::reshape",
+     "calls_per_step": 233,
+     "self_ms_per_step": 0.186
+    },
+    {
+     "op": "aten::empty",
+     "calls_per_step": 127,
+     "self_ms_per_step": 0.179
+    },
+    {
+     "op": "aten::silu",
+     "calls_per_step": 32,
+     "self_ms_per_step": 0.176
+    },
+    {
+     "op": "aten::select",
+     "calls_per_step": 70,
+     "self_ms_per_step": 0.159
+    },
+    {
+     "op": "aten::copy_",
+     "calls_per_step": 83,
+     "self_ms_per_step": 0.158
+    },
+    {
+     "op": "aten::view",
+     "calls_per_step": 250,
+     "self_ms_per_step": 0.157
+    },
+    {
+     "op": "aten::add_",
+     "calls_per_step": 32,
+     "self_ms_per_step": 0.147
+    }
+   ]
+  }
+ ]
+}

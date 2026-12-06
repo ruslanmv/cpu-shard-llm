@@ -27,6 +27,9 @@ The `cpu-shard` MCP server in `.mcp.json` exposes the same operations as tools (
 1. Quality first, locally, one stage at a time (no Spaces needed):
    `python3 -m pipeline.quality --source /models/MODEL --model REPO --revision SHA --settings bf16,int8w --output results/pipeline/quality-TAG.json`
    A setting must meet the floor (top-1 >= 98 % and mean KL <= 0.005 against fp32) before it is benchmarked for speed.
+   Gate on the production decode path for large models streamed from the Hub:
+   `python3 -m pipeline.quality --repo REPO --revision SHA --slice-layers 2 --stage-ranges RANGES --path decode --settings bf16,int8w+wire-bf16 --output ...`
+   (`q8_0-sim` emulates llama.cpp Q8_0). Stage speed and memory: `tools/research/bench/stage_profile.py` then `project_stages.py`.
 2. Correctness: `python3 -m pipeline.compare` against unsharded transformers (8 fixed prompts, greedy).
 3. Local pipeline: `tools/research/local4.sh STAGES_DIR` then `integrations/ollabridge/verify.py`.
 4. Live matrix: deploy the image with `spaces/pipeline/deploy.py up --apply`, write a matrix file like

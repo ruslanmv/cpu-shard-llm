@@ -1,0 +1,50 @@
+{
+ "model": "Qwen/Qwen3-14B",
+ "revision": "40c069824f4251a91eefaf281ebe4c544efd3e18",
+ "ranges": "0-2,2-4,4-6,6-8,8-10,10-11,11-12,12-14,14-16,16-18,18-20,20-22,22-24,24-26,26-28,28-30,30-32,32-34,34-36,36-38,38-40",
+ "streamed": true,
+ "path": "decode",
+ "prefill_tokens": 0,
+ "stage_ranges": "0-11,11-22,22-32,32-40",
+ "corpus": {
+  "repo": "Salesforce/wikitext",
+  "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
+  "file": "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+  "windows": 6,
+  "window_tokens": 512
+ },
+ "torch": "2.15.0+cpu",
+ "threads": 4,
+ "rows": [
+  {
+   "setting": "f32",
+   "dtype": "f32",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 11.0896,
+   "top1_agreement": 1.0,
+   "mean_kl": 0.0,
+   "seconds": 557.4
+  },
+  {
+   "setting": "bf16",
+   "dtype": "bf16",
+   "quant": null,
+   "wire": "f32",
+   "perplexity": 11.1041,
+   "top1_agreement": 0.98956,
+   "mean_kl": 0.000503,
+   "seconds": 2638.7
+  },
+  {
+   "setting": "int8w+wire-bf16",
+   "dtype": "f32",
+   "quant": "int8w",
+   "wire": "bf16",
+   "perplexity": 11.117,
+   "top1_agreement": 0.9801,
+   "mean_kl": 0.002038,
+   "seconds": 1970.8
+  }
+ ]
+}

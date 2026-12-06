@@ -62,11 +62,49 @@ All measured locally; no Space was used. Details: [pipeline.md](pipeline.md#qwen
 - **Qwen3-30B-A3B speed:** 6.4 ms per int8w layer on real weights, Space-equivalent. That projects about 2.4 tok/s on four Spaces and 2.6 on three. llama.cpp kernels would be about 1.3 times faster per layer at Q8_0, if carried over the stage transport.
 - **Qwen3-14B int8w** passes the floor (98.17%, 0.0016). On two Spaces it is projected at about 1.1 tok/s, with one Space-to-Space call per token.
 
+## Downstream 429, decode-path quality, Qwen3-14B stages (December 6, local)
+
+All work was local. The Spaces stayed paused. Details: [pipeline.md](pipeline.md#decode-path-quality-qwen3-14b-stages-and-the-moe-profile-december-6-local) and [Recovery and streaming](pipeline.md#recovery-and-streaming).
+
+**Downstream 429 handling: done (local fixtures).**
+- A 429 from the next stage starts a cooldown for that hop: `Retry-After`, or 30 s if the header is missing, capped at one hour. Calls during the cooldown fail at once without a request and go back upstream as 429.
+- The API answers 503 `pipeline_unavailable` with the remaining `Retry-After` before streaming. After streaming starts, it sends an error event (`code: upstream_rate_limited`) and no `[DONE]`. It does not replay or wait.
+- Reproduced with `transport/fake_ingress.py` between stages 1 and 2 of a real four-stage chain, in `TestDownstreamRateLimit`.
+- Support question draft: [hf-support-space-to-space-429.md](hf-support-space-to-space-429.md), not sent yet.
+
+**Quality gate on the production decode path** (`pipeline.quality --path decode`: one token at a time through the KV cache, with wire casts only at stage boundaries):
+
+| Model | bf16 | int8w (bf16 between stages) | Q8_0 numerics |
+|---|---|---|---|
+| Qwen3-14B | 98.96%, KL 0.0005: passes | **98.01%, KL 0.0020: passes** | — |
+| Qwen3-30B-A3B | 97.85%, KL 0.0017 | 96.80%, KL 0.0038 | 97.07%, KL 0.0028 |
+
+int8w is slightly worse on the decode path than the old batch gate showed: the packed kernel takes bf16 activations, and its fp32 and fp16 inputs are 5–10 times slower. Dynamic int8 (fbgemm) is twice as fast for experts but fails (85% on Qwen3-0.6B).
+
+**Qwen3-14B, same checkpoint, matched to the GPU reference** (23- and 590-token prompts, 32 tokens, thinking off). Each stage was measured on real weights; Space numbers are calibrated projections:
+
+| Setting | TTFT, 23 tokens | Decode | Peak RSS per stage | Calls per request |
+|---|---|---|---|---|
+| bf16, 4 stages | 30.7 s | 0.42 tok/s (0.40 live) | 7.4–9.6 GB | 96 |
+| **int8w, 4 stages** | **7.7 s** | **0.92–0.96 tok/s** | 5.1–8.5 GB | 96 |
+| int8w, 2 stages | 7.6 s | 0.90–1.00 tok/s | 9.8–11.4 GB | 32 |
+
+One hop per token instead of three changes decode speed by only 1–2%. Two stages matter only for the ingress budget: a third of the calls.
+
+**Fastest quality-passing four-stage configuration:** Qwen3-14B int8w, bf16 between stages, layout 0-11,11-22,22-32,32-40. Projected at about 0.95 tok/s decode and 7.7 s TTFT for a short prompt, 25 times slower than the GPU reference. Prompts of about 600 tokens take about 2 minutes on every CPU setting.
+
+**Qwen3-30B-A3B MoE profile:** int8w decode is 7.8 ms per layer at a 512-token context. Experts take 65% of that, attention 30%, and the router 1%. The packed int8 kernel is compute-bound. llama.cpp Q8_0 is both more accurate and about 1.3 times faster, but no setting passes the fp32 top-1 floor, bf16 included.
+
 ## Next milestone
 
-1. **With approval, the cheapest live test of the ingress limit:** Qwen3-14B int8w on two Spaces (`deploy.py configure --ranges 0-20,20-40 --quant int8w --wire bf16`). It makes one call between Spaces per token instead of three.
-2. **Before a live Qwen3-30B-A3B run:** agree on its quality target, against bf16 or the GPU reference's QA rather than fp32. Run the ZeroGPU reference for it. If the ingress allows it, deploy int8w on three Spaces (10.5 GB each) or four.
-3. **Faster expert kernels:** llama.cpp RPC over the stage transport would give about 1.3 times faster MoE layers at Q8_0. Measure before building.
+1. **Choose the quality target for Qwen3-30B-A3B.** For example: within 1 point of bf16 top-1 with KL ≤ 0.005, or the GPU reference's QA set. Under the fp32 floor, no CPU setting of it qualifies. Under a bf16-relative floor, Q8_0 (0.78 points below bf16) is the candidate.
+2. **With approval, one live retest of the ingress:**
+   - Configuration: Qwen3-14B int8w on four Spaces (`deploy.py configure --ranges 0-11,11-22,22-32,32-40 --quant int8w --wire bf16`), or on two Spaces (`--ranges 0-20,20-40`) to use a third of the calls.
+   - Protocol: one readiness check, then one short streamed request; stop on the first 429, then pause every Space.
+   - The stages now honor `Retry-After`, so a 429 ends the request cleanly.
+3. **Send the support question,** or design a transport that does not pass through the Space ingress for every token.
+4. **Faster and more accurate MoE kernels:** llama.cpp Q8_0 carried over the stage transport (RPC or ggml bindings). It beats int8w on both speed and the decode-path gate.
+5. **Small memory saving:** keep the embedding in bf16 on int8w first stages, saving 1.5 GB on Qwen3-14B stage 0.
 
 ## First change for the Spaces target (original plan)
 
