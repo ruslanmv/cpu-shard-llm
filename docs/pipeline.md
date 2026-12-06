@@ -373,6 +373,38 @@ Measured locally with the Space limits emulated (oneDNN capped at Ice Lake, 2 th
 - Peak memory per stage: 5.1–8.5 GB.
 - This is 2.3 times the measured bf16 decode speed. Qwen3-30B-A3B would be faster (2.0–2.4 tok/s with int8w, more with Q8_0), but no setting of it passes the floor as defined.
 
+### Qwen3-30B-A3B: current int8w against the published llama.cpp Q8_0 (two threads)
+
+Record: [`kernel-qwen3-30b-a3b-int8w-vs-llamacpp-q8_0.json`](../results/pipeline/kernel-qwen3-30b-a3b-int8w-vs-llamacpp-q8_0.json).
+- **The GGUF:** `ggml-org/Qwen3-30B-A3B-Instruct-2507-Q8_0-GGUF` at `c44c6e7`, the Q8_0 file the llama.cpp project publishes for this model.
+  - The 32.5 GB file did not fit this machine, so `tools/research/gguf_truncate.py` read its header with HTTP range requests. It wrote the first 3 and first 6 of 48 blocks, with the embedding, final norm and head, into valid GGUFs with the tensor bytes unchanged.
+  - `llama-bench -t 2` timed both depths, and the difference gives the cost of one block.
+- **Our int8w:** layers 0–3 of the same checkpoint revision, as a pipeline stage (`moe_profile.py`).
+- **Conditions:** both on the same 2 CPUs, in the same session, with the quality run paused.
+
+| 2 threads, Space-equivalent CPU | Short context | 512-token context | Fixed (embedding, head) |
+|---|---|---|---|
+| llama.cpp Q8_0 (published GGUF) | 4.80 ms per block | 5.09 ms per block | 27–29 ms |
+| pipeline int8w (current kernel) | 6.59 ms per layer | 6.44 ms per layer (7.79 ms in an earlier run) | about 28 ms |
+| llama.cpp advantage | 1.37× | 1.27× | — |
+
+**Four-Space projections, not measured on Spaces.** Space/local calibration: int8w 1.10 (a Qwen3-4B stage measured live), llama.cpp Q8_0 0.74 (Qwen3-4B Q8_0 measured on one Space). Three hops per token: either 20 ms (Space-to-Space round trip for 8 KiB) or 71 ms (derived from the live Qwen3-14B bf16 run).
+
+| Qwen3-30B-A3B on four Spaces | Projected decode |
+|---|---|
+| pipeline int8w | 2.3–2.6 tok/s |
+| llama.cpp Q8_0 kernels in the pipeline (not built) | 3.7–4.5 tok/s |
+
+**Outside reference, not verified here:** four Raspberry Pi 5 boards on a LAN with tuned Distributed Llama were reported at 15.14 decode tok/s on this model. That is not comparable with the Spaces pipeline, for three reasons:
+- **Parallelism:** Distributed Llama splits every layer across the four boards, so all of them compute each token at the same time. The Spaces pipeline runs its stages one after another.
+- **Network:** it talks over a LAN, not the Hugging Face ingress.
+- **Precision:** it uses 4-bit weights with 8-bit activations. 4-bit settings failed this project's gate: int4 g64 reached 89.3% on this model, and Q4_K_M 92.2% on Qwen3-4B.
+
+### Decode-path gate v2: deployment cuts only, both wire formats, task QA (in progress)
+
+The v1 decode gate and the older 30B result (97.26% top-1 on the prefill path) rounded activations to bf16 at every 2-layer slice boundary: 23 boundaries for Qwen3-30B-A3B, 19 for Qwen3-14B. A four-stage deployment has three. Gate v2 (`pipeline.quality --path decode --reference-path decode --stage-ranges ...`) casts only at the deployment cuts, runs the fp32 reference on the same decode path, and scores teacher-forced task QA against the same-model GPU reference (`--task-reference`). Results are added here when the runs finish.
+
+
 ## Research tooling
 
 | Path | Use |

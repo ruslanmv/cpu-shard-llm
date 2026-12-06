@@ -113,33 +113,44 @@ def return_freed_memory(threshold=1 << 20):
         pass
 
 
-def forward_batch(stage, x, path="prefill", prefill_tokens=0, on_step=None):
+def forward_batch(stage, x, path="prefill", prefill_tokens=0, on_step=None, per_row=False):
     """Sequences [B, T] (token IDs) or [B, T, H] through one stage; returns [B, T, H or V].
 
     path="decode" sends one token of every sequence per call through one KV cache, as generation does
     (rows are independent; right padding never reaches earlier positions because attention is causal).
-    With on_step(t, out), each step's output [B, 1, ...] goes to the callback instead of being kept.
+    per_row=True decodes each sequence on its own (one row per call), for kernels whose numerics or speed
+    depend on the row count: bf16 matmuls with several rows leave the GEMV path production uses.
+    With on_step(t, out, rows), each step's output [rows, 1, ...] goes to the callback instead of being kept.
     """
+    if per_row and path == "decode" and x.shape[0] > 1:
+        outputs = []
+        for row in range(x.shape[0]):
+            if on_step:
+                forward_batch(stage, x[row:row + 1], path, prefill_tokens,
+                              lambda t, out, _rows, row=row: on_step(t, out, slice(row, row + 1)))
+            else:
+                outputs.append(forward_batch(stage, x[row:row + 1], path, prefill_tokens))
+        return None if on_step else torch.cat(outputs)
     cache = stage.new_cache()
     if path == "prefill":
         out = stage(x, cache, logits_for="all")
         if on_step is None:
             return out
         for t in range(out.shape[1]):
-            on_step(t, out[:, t:t + 1])
+            on_step(t, out[:, t:t + 1], slice(None))
         return None
     outputs = []
     if prefill_tokens:
         out = stage(x[:, :prefill_tokens], cache, logits_for="all")
         if on_step:
             for t in range(prefill_tokens):
-                on_step(t, out[:, t:t + 1])
+                on_step(t, out[:, t:t + 1], slice(None))
         else:
             outputs.append(out)
     for t in range(prefill_tokens, x.shape[1]):
         out = stage(x[:, t:t + 1], cache, logits_for="all")
         if on_step:
-            on_step(t, out)
+            on_step(t, out, slice(None))
         else:
             outputs.append(out)
     return None if on_step else torch.cat(outputs, dim=1)
@@ -289,6 +300,7 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
         for setting in all_settings:
             name = setting["name"]
             mode = reference_path if name == "f32" else path
+            per_row = setting["dtype"] == "bf16"  # keep bf16 on its one-row GEMV kernel
             stage, _ = load_from_hub(repo, revision, ranges, index, setting["dtype"], setting["quant"], cache_dir=cache_dir)
             started = time.perf_counter()
             if index < last:
@@ -297,7 +309,8 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
                     if mode == "prefill" and key == "corpus":  # one window at a time bounds memory
                         out = torch.stack([forward_window(stage, w, "prefill") for w in value])
                     else:
-                        out = forward_batch(stage, value, mode, prefill_tokens if key == "corpus" else 0)
+                        out = forward_batch(stage, value, mode, prefill_tokens if key == "corpus" else 0,
+                                            per_row=per_row)
                     x[name][key] = out.to(WIRE[setting["wire"]]).to(out.dtype) if at_boundary else out
                     del out
             else:
@@ -305,17 +318,17 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
                 if name == "f32":
                     ref_logprobs = torch.empty(*targets.shape, config.vocab, dtype=torch.float32)
 
-                def score(t, out, total=total, name=name):
+                def score(t, out, rows, total=total, name=name):
                     if t >= targets.shape[1]:
                         return
-                    got = torch.log_softmax(out[:, 0].float(), dim=-1)  # [W, V] at position t
+                    got = torch.log_softmax(out[:, 0].float(), dim=-1)  # [rows, V] at position t
                     if name == "f32":
-                        ref_logprobs[:, t] = got
-                    ref = ref_logprobs[:, t]
-                    total["nll"] += -got.gather(-1, targets[:, t:t + 1]).sum().item()
+                        ref_logprobs[rows, t] = got
+                    ref = ref_logprobs[rows, t]
+                    total["nll"] += -got.gather(-1, targets[rows, t:t + 1]).sum().item()
                     total["top1"] += (got.argmax(-1) == ref.argmax(-1)).sum().item()
                     total["kl"] += (ref.exp() * (ref - got)).sum().item()
-                    total["count"] += targets.shape[0]
+                    total["count"] += got.shape[0]
 
                 if mode == "prefill":
                     for w, window in enumerate(x[name]["corpus"]):
@@ -330,13 +343,16 @@ def run_streamed(repo, revision, settings, tokens, threads, slice_layers, cache_
                         total["count"] += targets.shape[1]
                         del logits, got
                 else:
-                    forward_batch(stage, x[name]["corpus"], mode, prefill_tokens, on_step=score)
+                    forward_batch(stage, x[name]["corpus"], mode, prefill_tokens, on_step=score, per_row=per_row)
                 totals[name] = total
                 if "tasks" in x[name]:
-                    steps = []
-                    forward_batch(stage, x[name]["tasks"], mode, 0,
-                                  on_step=lambda t, out: steps.append(out[:, 0].argmax(-1)))
-                    task_argmax[name] = torch.stack(steps, dim=1)
+                    task = x[name]["tasks"]
+                    argmax = torch.zeros(task.shape[:2], dtype=torch.int64)
+
+                    def record(t, out, rows, argmax=argmax):
+                        argmax[rows, t] = out[:, 0].argmax(-1)
+                    forward_batch(stage, task, mode, 0, on_step=record, per_row=per_row)
+                    task_argmax[name] = argmax
             seconds[name] += time.perf_counter() - started
             del stage
             gc.collect()
