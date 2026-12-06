@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create, configure, and pause the CPU Basic Spaces of one pipeline.
 
-    STAGE_KEY=... CPU_MESH_API_KEY=... python3 spaces/pipeline/deploy.py up --owner ACCOUNT
+    STAGE_KEY=... CPU_MESH_API_KEY=... STAGE_NEXT_HF_TOKEN=hf_... python3 spaces/pipeline/deploy.py up --owner ACCOUNT
     python3 spaces/pipeline/deploy.py configure --owner ACCOUNT --model Qwen/Qwen3-4B-Instruct-2507 \
         --revision SHA --ranges 0-10,10-19,19-28,28-36 --dtype bf16
     python3 spaces/pipeline/deploy.py pause --owner ACCOUNT
@@ -47,6 +47,8 @@ def main(argv=None):
     parser.add_argument("--draft-dtype", default="bf16")
     parser.add_argument("--draft-quant", default="")
     parser.add_argument("--spec-k", default="4")
+    parser.add_argument("--spec-default", default="off", choices=("off", "on"),
+                        help="use the draft unless a request opts out; off: only for cpu_shard.speculative=true")
     parser.add_argument("--gguf-repo", default="")
     parser.add_argument("--gguf-file", default="")
     parser.add_argument("--gguf-revision", default="")
@@ -68,7 +70,7 @@ def main(argv=None):
             if index == 0:
                 variables.update({"STAGE_DRAFT_REPO": args.draft_model, "STAGE_DRAFT_REVISION": args.draft_revision,
                                   "STAGE_DRAFT_DTYPE": args.draft_dtype, "STAGE_DRAFT_QUANT": args.draft_quant,
-                                  "STAGE_SPEC_K": args.spec_k})
+                                  "STAGE_SPEC_K": args.spec_k, "STAGE_SPEC_DEFAULT": args.spec_default})
             plan.append(("variables", repo, variables))
         plan += [("pause", repo, None) for repo in repos[count:]]
     elif args.action == "llamacpp":
@@ -93,6 +95,10 @@ def main(argv=None):
                 parser.error("set STAGE_KEY (32+ chars) and CPU_MESH_API_KEY (16+ chars)")
             api.create_repo(repo, repo_type="space", space_sdk="docker", space_hardware="cpu-basic", exist_ok=True)
             api.add_space_secret(repo, "STAGE_KEY", key)
+            if os.environ.get("STAGE_NEXT_HF_TOKEN"):
+                # Space-to-Space calls go through the Hugging Face ingress, which rate-limits
+                # anonymous requests from Space egress (HTTP 429). A read token avoids that.
+                api.add_space_secret(repo, "STAGE_NEXT_HF_TOKEN", os.environ["STAGE_NEXT_HF_TOKEN"])
             if repo == repos[0]:
                 api.add_space_secret(repo, "CPU_MESH_API_KEY", api_key)
             api.create_commit(repo, [CommitOperationAdd(t, str(ROOT / s)) for t, s in FILES.items()],

@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import re
 import ssl
 import time
 import urllib.parse
@@ -14,6 +15,17 @@ FRAME_TYPE = "application/x-cpu-shard-tensor"
 
 def _delay(delay_ms):
     return f"?delay_ms={int(delay_ms)}" if delay_ms else ""
+
+
+def error_detail(data, headers=None):
+    """Short text for an error body. HTML pages from the Hugging Face ingress are reduced to their title."""
+    text = data[:4096].decode(errors="replace")
+    if text.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+        match = re.search(r"<title>(.*?)</title>", text, re.S | re.I)
+        title = " ".join(match.group(1).split()) if match else "HTML error page"
+        retry = headers.get("Retry-After") if headers is not None else None
+        return f"ingress page: {title}" + (f"; Retry-After {retry}" if retry else "")
+    return text[:500]
 
 
 class StageError(RuntimeError):
@@ -119,7 +131,7 @@ class StageClient:
     def _expect_frame(self, path, frame):
         status, headers, data, elapsed = self.request("POST", path, frame)
         if status != 200:
-            raise StageError(status, data[:500].decode(errors="replace"))
+            raise StageError(status, error_detail(data, headers))
         header, payload = wire.decode(data)
         timing = {"client_ms": elapsed}
         for name, field in (("X-Stage-Instance", "instance"), ("X-Stage-Next-Instance", "next_instance")):
@@ -143,9 +155,9 @@ class StageClient:
         return self._expect_frame("/v1/chain", frame)
 
     def info(self):
-        status, _, data, _ = self.request("GET", "/v1/info")
+        status, headers, data, _ = self.request("GET", "/v1/info")
         if status != 200:
-            raise StageError(status, data[:500].decode(errors="replace"))
+            raise StageError(status, error_detail(data, headers))
         return json.loads(data)
 
     def health(self):

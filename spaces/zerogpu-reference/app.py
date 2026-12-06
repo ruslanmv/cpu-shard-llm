@@ -21,6 +21,8 @@ from pipeline.reference import measure as run_measure
 MODEL = os.environ.get("REF_MODEL", "Qwen/Qwen3-4B-Instruct-2507")
 REVISION = os.environ.get("REF_REVISION", "cdbee75f17c01a7cc42f958dc650907174af0554")
 DTYPE = os.environ.get("REF_DTYPE", "bfloat16")
+# JSON for the chat template, e.g. {"enable_thinking": false} to match pipeline.bench --no-thinking.
+TEMPLATE_KWARGS = json.loads(os.environ.get("REF_CHAT_TEMPLATE_KWARGS") or "{}")
 
 started = time.perf_counter()
 tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
@@ -32,7 +34,8 @@ LOAD_S = round(time.perf_counter() - started, 1)
 def measure(max_tokens=32, reps=3, qa=24, greedy_tokens=32):
     t0 = time.perf_counter()
     report = run_measure(model, tokenizer, "cuda", max_tokens=int(max_tokens), reps=int(reps), qa_count=int(qa),
-                         greedy_tokens=int(greedy_tokens), label=f"transformers ZeroGPU {DTYPE}")
+                         greedy_tokens=int(greedy_tokens), label=f"transformers ZeroGPU {DTYPE}",
+                         template_kwargs=TEMPLATE_KWARGS)
     report.update(model=MODEL, revision=REVISION, load_s=LOAD_S, allocation_s=round(time.perf_counter() - t0, 2),
                   torch_cuda=torch.version.cuda)
     return json.dumps(report)
@@ -42,7 +45,7 @@ def measure(max_tokens=32, reps=3, qa=24, greedy_tokens=32):
 @torch.inference_mode()
 def chat(prompt, max_tokens=32):
     ids = tokenizer.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True,
-                                        return_tensors="pt", return_dict=True)["input_ids"].to("cuda")
+                                        return_tensors="pt", return_dict=True, **TEMPLATE_KWARGS)["input_ids"].to("cuda")
     out = model.generate(ids, max_new_tokens=int(max_tokens), do_sample=False)
     return tokenizer.decode(out[0, ids.shape[1]:], skip_special_tokens=True)
 

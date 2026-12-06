@@ -1,5 +1,8 @@
+import json
+import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -7,7 +10,7 @@ import torch
 
 from pipeline import split as splitter
 from pipeline.model import ModelConfig, Stage
-from pipeline.runtime import Coordinator, StageRuntime, sample
+from pipeline.runtime import Coordinator, StageRuntime, sample, verify_chain
 from pipeline.runtime_stage import load_stage
 from transport import wire
 from transport.client import StageClient, StageError
@@ -19,10 +22,11 @@ TINY = {"hidden_size": 64, "intermediate_size": 128, "num_hidden_layers": 6, "nu
         "rms_norm_eps": 1e-6, "rope_theta": 10000.0, "bos_token_id": 1, "eos_token_id": 2}
 
 
-def tiny_checkpoint(directory, model_type):
+def tiny_checkpoint(directory, model_type, initializer_range=0.02):
     from transformers import AutoConfig, AutoModelForCausalLM
     torch.manual_seed(0)
-    config = AutoConfig.for_model(model_type, **TINY, tie_word_embeddings=model_type == "qwen3")
+    config = AutoConfig.for_model(model_type, **TINY, tie_word_embeddings=model_type == "qwen3",
+                                  initializer_range=initializer_range)
     model = AutoModelForCausalLM.from_config(config, dtype=torch.float32).eval()
     with torch.no_grad():  # random norms and biases so a wrong mapping cannot pass
         for name, parameter in model.named_parameters():
@@ -204,6 +208,90 @@ class TestPipelineOverHttp(unittest.TestCase):
         self.assertEqual(got, self.expected(prompt, 12))
         self.assertEqual(coordinator.replays, 1)
 
+    def record_calls(self, index):
+        """Wrap stage `index`'s step to record (position, token count) per call."""
+        runtime, calls = self.runtimes[index], []
+        original = runtime.step
+
+        def step(session, position, x, options):
+            calls.append((position, int(x.shape[1])))
+            return original(session, position, x, options)
+        runtime.step = step
+        self.addCleanup(lambda: delattr(runtime, "step"))
+        return calls
+
+    def evict_after(self, steps, index=2):
+        def on_step(result):
+            if len(on_step.seen) == steps:
+                self.runtimes[index].sessions.clear()  # as if the stage restarted
+            on_step.seen.append(result)
+        on_step.seen = []
+        return on_step
+
+    def test_replay_preserves_prefill_and_decode_boundaries(self):
+        prompt = list(range(50, 70))
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=8)
+        calls = self.record_calls(1)
+        got = list(coordinator.generate(prompt, 12, on_step=self.evict_after(5)))
+        self.assertEqual(got, self.expected(prompt, 12))
+        original = [(0, 8), (8, 8), (16, 4)] + [(20 + i, 1) for i in range(11)]
+        # Stage 2 loses the session after the sixth result, so the call at position 25 fails.
+        # The replay repeats the 8 + 8 + 4 prefill and the five 1-token decode calls exactly.
+        lost_at = original.index((25, 1))
+        self.assertEqual(calls, original[:lost_at + 1] + original[:lost_at] + original[lost_at:])
+
+    def test_replay_is_exact_with_a_shape_dependent_stage(self):
+        """Emulates the int8 kernel switch: a stage whose output depends on the batch's row count.
+
+        With int8w weights, a replay that resent generated tokens as one prefill batch
+        changed greedy output on Qwen3-0.6B (2 of 8 prompts). The tiny random model here
+        repeats one token whatever the context, so this compares what the replay must
+        restore: the last stage's keys and values, which must equal the uninterrupted run's.
+        """
+        runtime = self.runtimes[1]
+        original = runtime.stage.forward
+
+        def forward(x, cache, logits_for="last"):
+            out = original(x, cache, logits_for=logits_for)
+            return -out if x.shape[1] > 1 else out  # very different numerics for multi-row batches
+        runtime.stage.forward = forward
+        self.addCleanup(lambda: delattr(runtime.stage, "forward"))
+        prompt = list(range(80, 100))
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=8)
+        last = self.runtimes[3]
+        reference = list(coordinator.generate(prompt, 16))
+        ref_cache = next(reversed(last.sessions.values()))
+        for steps in (1, 4, 9):
+            got = list(coordinator.generate(prompt, 16, on_step=self.evict_after(steps)))
+            self.assertEqual(got, reference, f"evicted after {steps} steps")
+            cache = next(reversed(last.sessions.values()))
+            self.assertEqual(cache.length, ref_cache.length)
+            for layer in range(len(cache.k)):
+                n = cache.length
+                self.assertTrue(torch.equal(cache.k[layer][:, :, :n], ref_cache.k[layer][:, :, :n]),
+                                f"keys differ after a replay at step {steps}, layer {layer}")
+                self.assertTrue(torch.equal(cache.v[layer][:, :, :n], ref_cache.v[layer][:, :, :n]))
+
+    def test_speculative_replay_repeats_verify_batches(self):
+        prompt = list(range(7, 31))
+        expected = self.expected(prompt, 20)
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=16)
+        draft = Stage(self.local[0].c, 0, self.local[0].c.layers).eval()  # poor draft: random weights
+        calls = self.record_calls(1)
+        got = list(coordinator.speculate(prompt, 20, draft, k=3, on_step=self.evict_after(3)))
+        self.assertEqual(got, expected)
+        first = calls.index((0, 16), 1)  # the replay starts again at position 0
+        self.assertEqual(calls[first:first + first - 1], calls[:first - 1])
+
+    def test_replay_mismatch_is_an_error_not_silent_divergence(self):
+        from pipeline.runtime import Ledger, ReplayMismatch
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=8)
+        ledger = Ledger(coordinator, "mismatch")
+        ledger.call(0, list(range(10, 18)), {})
+        ledger.calls[0] = ledger.calls[0][:3] + ([299],)
+        with self.assertRaises(ReplayMismatch):
+            ledger.replay()
+
     def test_bf16_stage_accepts_f32_and_bf16_activations(self):
         from pipeline.runtime import to_bytes
         stage, manifest = load_stage(Path(self.tmp.name) / "stages" / "stage-3", dtype="bf16")
@@ -229,6 +317,438 @@ class TestPipelineOverHttp(unittest.TestCase):
             StageClient(self.stage1_url, b"w" * 32, use_env_proxy=False).forward(
                 wire.encode(hidden, "f32", [1, 1, 64], **cases[0]))
         self.assertEqual(raised.exception.status, 401)
+
+
+class FakeTokenizer:
+    eos_token_id, pad_token_id, unk_token_id = 2, None, 0
+
+    def apply_chat_template(self, messages, **kwargs):
+        return {"input_ids": [5, 6, 7]}
+
+    def convert_tokens_to_ids(self, token):
+        return 0
+
+    def decode(self, tokens, skip_special_tokens=True):
+        return "".join(f"t{t} " for t in tokens)
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def stage_info(index, start, end, stages=4, layers=8, revision=SHA, model="tiny/qwen3"):
+    return {"stage": index, "stages": stages, "model": model, "revision": revision,
+            "layers": [start, end], "total_layers": layers}
+
+
+GOOD_CHAIN = [stage_info(0, 0, 2), stage_info(1, 2, 4), stage_info(2, 4, 6), stage_info(3, 6, 8)]
+
+
+class StubRuntime:
+    """Answers chain probes with a fixed list, or raises `error`."""
+
+    def __init__(self, chain=None, error=None):
+        self.chain_result, self.error, self.probes = list(GOOD_CHAIN if chain is None else chain), error, 0
+
+    def chain(self, budget_s=None):
+        self.probes += 1
+        if self.error:
+            raise self.error
+        return self.chain_result
+
+
+class StubCoordinator:
+    """Yields `tokens`, then raises `error` if given. Records which path served the request."""
+
+    def __init__(self, tokens, error=None, runtime=None):
+        self.tokens, self.error, self.calls, self.replays = tokens, error, [], 0
+        self.runtime = runtime or StubRuntime()
+
+    def _run(self, on_step):
+        for token in self.tokens:
+            on_step({"tokens": [token], "timings": []})
+            yield token
+        if self.error:
+            raise self.error
+
+    def generate(self, prompt, max_tokens, options, stop=(), on_step=None):
+        self.calls.append("generate")
+        return self._run(on_step)
+
+    def speculate(self, prompt, max_tokens, draft, k=4, stop=(), on_step=None, stats=None):
+        self.calls.append("speculate")
+        stats.update(rounds=0, proposed=0, accepted=0)
+        return self._run(on_step)
+
+
+class TestInt8ReplayTokens(unittest.TestCase):
+    """CI version of the int8w replay failure, on real int8 weights and real tokens.
+
+    Wider initial weights make the tiny model's greedy output vary, and a kernel
+    threshold of 4 rows puts decode calls on the packed int8 kernel and 8-token
+    prefill chunks on dequantize + GEMM, as long prefills are on Qwen3. Before
+    exact replay, resent tokens took the other path and resumed output diverged.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from pipeline import quant
+        cls.saved_rows, quant.INT8_KERNEL_ROWS = quant.INT8_KERNEL_ROWS, 4
+        cls.tmp = tempfile.TemporaryDirectory()
+        source, root = Path(cls.tmp.name) / "qwen3", Path(cls.tmp.name) / "stages"
+        tiny_checkpoint(source, "qwen3", initializer_range=0.2)
+        splitter.split(source, root, 4, balance="layers", model="tiny/qwen3", revision=SHA)
+        cls.servers, cls.runtimes, next_url = [], {}, None
+        for index in (3, 2, 1, 0):
+            stage, manifest = load_stage(root / f"stage-{index}", quant="int8w")
+            cls.runtimes[index] = StageRuntime(stage, manifest, next_url=next_url, next_key=KEY, max_sessions=4)
+            if index:
+                server = serve(Config(KEY, name=f"s{index}"), "127.0.0.1", 0, routes=cls.runtimes[index].routes())
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                cls.servers.append(server)
+                next_url = f"http://127.0.0.1:{server.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        from pipeline import quant
+        quant.INT8_KERNEL_ROWS = cls.saved_rows
+        for server in cls.servers:
+            server.shutdown()
+            server.server_close()
+        cls.tmp.cleanup()
+
+    def test_resumed_tokens_equal_an_uninterrupted_run(self):
+        coordinator = Coordinator(self.runtimes[0], prefill_chunk=8)
+        varied = 0
+        for seed in range(6):
+            prompt = torch.randint(3, 300, (20,), generator=torch.Generator().manual_seed(seed)).tolist()
+            reference = list(coordinator.generate(prompt, 32))
+            varied += len(set(reference)) > 8
+            for index, steps in ((2, 12), (3, 20)):
+                def on_step(result, index=index, steps=steps):
+                    if len(on_step.seen) == steps:
+                        self.runtimes[index].sessions.clear()  # stage `index` restarts mid-generation
+                    on_step.seen.append(result)
+                on_step.seen = []
+                before = coordinator.replays
+                got = list(coordinator.generate(prompt, 32, on_step=on_step))
+                self.assertEqual(coordinator.replays, before + 1)
+                self.assertEqual(got, reference, f"prompt {seed}, stage {index} lost after {steps} steps")
+        self.assertGreaterEqual(varied, 4, "the fixture must produce varied tokens to be a meaningful check")
+
+
+class TestChatApiFailures(unittest.TestCase):
+    """HTTP behaviour of /v1/chat/completions when the pipeline fails."""
+
+    def serve(self, coordinator, draft=None, spec_default=False):
+        from pipeline.serve import Api, ApiServer
+        api = Api(coordinator, FakeTokenizer(), "cpu-mesh", "k" * 24, 4)
+        api.draft, api.spec_default = draft, spec_default
+        server = ApiServer(("127.0.0.1", 0), api)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+
+    def post(self, url, **body):
+        import urllib.error
+        import urllib.request
+        body = {"model": "cpu-mesh", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, **body}
+        request = urllib.request.Request(url, json.dumps(body).encode(),
+                                         {"Authorization": "Bearer " + "k" * 24, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, response.headers, response.read().decode()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.headers, error.read().decode()
+
+    def test_failure_before_first_token_is_an_http_error(self):
+        from pipeline.runtime import ReplayMismatch, StageUnavailable
+        for error, status, kind in ((StageUnavailable("stage 2 down"), 503, "pipeline_unavailable"),
+                                    (ReplayMismatch("tokens differ"), 502, "pipeline_inconsistent"),
+                                    (RuntimeError("boom"), 502, "pipeline_error")):
+            url = self.serve(StubCoordinator([], error))
+            for stream in (True, False):
+                code, headers, text = self.post(url, stream=stream)
+                self.assertEqual(code, status, (kind, stream))
+                self.assertEqual(headers.get_content_type(), "application/json")
+                self.assertEqual(json.loads(text)["error"]["type"], kind)
+                if status == 503:
+                    self.assertEqual(headers.get("Retry-After"), "30")
+
+    def test_failure_after_first_token_ends_the_stream_without_done(self):
+        from pipeline.runtime import StageUnavailable
+        url = self.serve(StubCoordinator([11, 12], StageUnavailable("stage 3 down")))
+        code, _, text = self.post(url, stream=True)
+        self.assertEqual(code, 200)
+        events = [line[6:] for line in text.splitlines() if line.startswith("data: ")]
+        self.assertIn("t11", text)
+        self.assertEqual(json.loads(events[-1])["error"]["type"], "pipeline_unavailable")
+        self.assertNotIn("[DONE]", events)
+
+    def test_real_chain_with_a_dead_stage_returns_503(self):
+        import socket
+        with socket.socket() as probe:  # a port with nothing listening
+            probe.bind(("127.0.0.1", 0))
+            dead = f"http://127.0.0.1:{probe.getsockname()[1]}"
+        with tempfile.TemporaryDirectory() as tmp:
+            tiny_checkpoint(Path(tmp) / "m", "qwen3")
+            splitter.split(Path(tmp) / "m", Path(tmp) / "s", 2, balance="layers", model="tiny/qwen3", revision="r1")
+            stage, manifest = load_stage(Path(tmp) / "s" / "stage-0")
+        runtime = StageRuntime(stage, manifest, next_url=dead, next_key=KEY)
+        url = self.serve(Coordinator(runtime, unavailable_seconds=1.0))
+        for stream in (True, False):
+            code, _, text = self.post(url, stream=stream)
+            self.assertEqual(code, 503)
+            self.assertEqual(json.loads(text)["error"]["type"], "pipeline_unavailable")
+
+    def test_speculative_decoding_is_opt_in(self):
+        coordinator = StubCoordinator([11, 2])
+        url = self.serve(coordinator, draft=object())
+        self.post(url)
+        self.post(url, cpu_shard={"speculative": True})
+        self.assertEqual(coordinator.calls, ["generate", "speculate"])
+        coordinator = StubCoordinator([11, 2])
+        self.post(self.serve(coordinator, draft=object(), spec_default=True))
+        self.assertEqual(coordinator.calls, ["speculate"])
+
+
+class TestVerifyChain(unittest.TestCase):
+    """Readiness requires one immutable revision and a complete, ordered layer layout."""
+
+    def test_complete_chain_is_ready(self):
+        self.assertEqual(verify_chain(GOOD_CHAIN), [])
+        self.assertEqual(verify_chain(GOOD_CHAIN, "0-2,2-4,4-6,6-8"), [])
+        hub = [dict(e, revision=SHA + ":0-2,2-4,4-6,6-8") for e in GOOD_CHAIN]
+        self.assertEqual(verify_chain(hub), [])
+
+    def assertProblem(self, chain, text, expected=None):
+        problems = verify_chain(chain, expected)
+        self.assertTrue(any(text in p for p in problems), problems)
+
+    def test_missing_stages(self):
+        self.assertProblem([], "no stages answered")
+        self.assertProblem(GOOD_CHAIN[:3], "3 of 4 stages answered")
+        self.assertProblem(GOOD_CHAIN[:3], "layers 6-8 are missing after the last stage")
+        # stage 1 forwards straight to stage 3: stage 2 and its layers are missing
+        skipped = [GOOD_CHAIN[0], GOOD_CHAIN[1], GOOD_CHAIN[3]]
+        self.assertProblem(skipped, "stages answered in order [0, 1, 3]")
+        self.assertProblem(skipped, "layers 4-6 are missing before stage 3")
+
+    def test_overlapping_stages(self):
+        chain = [GOOD_CHAIN[0], stage_info(1, 1, 4), GOOD_CHAIN[2], GOOD_CHAIN[3]]
+        self.assertProblem(chain, "stage 1 layers 1-4 overlap the previous stage, which ends at 2")
+        self.assertProblem([GOOD_CHAIN[0], stage_info(1, 2, 2), *GOOD_CHAIN[2:]], "empty layer range")
+
+    def test_out_of_order_stages(self):
+        chain = [GOOD_CHAIN[0], GOOD_CHAIN[2], GOOD_CHAIN[1], GOOD_CHAIN[3]]
+        self.assertProblem(chain, "stages answered in order [0, 2, 1, 3]")
+        self.assertProblem(chain, "overlap")
+        self.assertProblem(GOOD_CHAIN, "differs from the configured 0-3,3-4,4-6,6-8", "0-3,3-4,4-6,6-8")
+
+    def test_revision_must_be_one_immutable_commit(self):
+        self.assertProblem([dict(e, revision="main") for e in GOOD_CHAIN], "not an immutable")
+        self.assertProblem([dict(e, revision="r1") for e in GOOD_CHAIN], "not an immutable")
+        other = "f" * 40
+        self.assertProblem([*GOOD_CHAIN[:3], dict(GOOD_CHAIN[3], revision=other)], "stage 3 has revision")
+        self.assertProblem([*GOOD_CHAIN[:3], dict(GOOD_CHAIN[3], model="other/model")], "stage 3 has model")
+        self.assertProblem([*GOOD_CHAIN[:3], dict(GOOD_CHAIN[3], stages=5)], "stage 3 has stages")
+
+
+class TestStopText(unittest.TestCase):
+    def test_stop_string_split_across_pieces_is_never_streamed(self):
+        from pipeline.serve import StopText
+        for pieces, stops, sent in ((["Hello <", "/st", "op> more"], ["</stop>"], "Hello "),
+                                    (["ab", "c"], ["bc"], "a"),
+                                    (["a<", "b"], ["<x"], "a<b"),  # a held-back prefix that does not complete
+                                    (["xy", "z", "!"], ["yz!", "z"], "xy"),  # the earliest stop wins
+                                    (["no stop here"], [], "no stop here")):
+            filtered, out = StopText(stops), []
+            for piece in pieces:
+                out.append(filtered.push(piece))
+                if filtered.hit:
+                    break
+            if not filtered.hit:
+                out.append(filtered.flush())
+            self.assertEqual("".join(out), sent, (pieces, stops))
+        filtered = StopText(["</stop>"])
+        self.assertEqual(filtered.push("Hello <"), "Hello ")  # "<" could start the stop string: held back
+        self.assertEqual(filtered.push("/st"), "")
+        self.assertEqual(filtered.push("op>"), "")
+        self.assertTrue(filtered.hit)
+
+
+class TestChatApiValidation(unittest.TestCase):
+    """Requests are validated, bounded and admitted before any generation starts."""
+
+    def serve(self, coordinator, **limits):
+        from pipeline.serve import Api, ApiServer
+        api = Api(coordinator, FakeTokenizer(), "cpu-mesh", "k" * 24, 4, **{"max_tokens": 16, **limits})
+        server = ApiServer(("127.0.0.1", 0), api)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return api, f"http://127.0.0.1:{server.server_address[1]}"
+
+    def request(self, url, body=None, method="POST", raw=None):
+        import urllib.error
+        import urllib.request
+        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        request = urllib.request.Request(url, data, {"Authorization": "Bearer " + "k" * 24,
+                                                     "Content-Type": "application/json"}, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, response.headers, response.read().decode()
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.headers, error.read().decode()
+
+    def chat(self, url, **body):
+        return self.request(url + "/v1/chat/completions",
+                            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 4, **body})
+
+    def test_invalid_requests_are_rejected_without_generating(self):
+        coordinator = StubCoordinator([11, 12])
+        _, url = self.serve(coordinator)
+        cases = [({"messages": []}, "messages"),
+                 ({"messages": [{"role": "robot", "content": "x"}]}, "messages[0].role"),
+                 ({"messages": [{"role": "user", "content": [{"type": "image_url"}]}]}, "messages[0].content"),
+                 ({"max_tokens": 0}, "max_tokens"), ({"max_tokens": 17}, "max_tokens"),
+                 ({"max_tokens": "8"}, "max_tokens"), ({"temperature": 3}, "temperature"),
+                 ({"top_p": 0}, "top_p"), ({"seed": 1.5}, "seed"), ({"n": 2}, "n"),
+                 ({"stop": ["a", "b", "c", "d", "e"]}, "stop"), ({"stop": [""]}, "stop"),
+                 ({"stream": "yes"}, "stream"), ({"chat_template_kwargs": {"tokenize": False}}, "chat_template_kwargs"),
+                 ({"cpu_shard": {"k": 99}}, "k")]
+        for body, param in cases:
+            code, _, text = self.chat(url, **body)
+            self.assertEqual(code, 400, body)
+            self.assertEqual(json.loads(text)["error"]["param"], param, body)
+        code, _, text = self.chat(url, model="other")
+        self.assertEqual((code, json.loads(text)["error"]["type"]), (404, "model_not_found"))
+        code, _, _ = self.request(url + "/v1/chat/completions", raw=b"{not json")
+        self.assertEqual(code, 400)
+        code, _, _ = self.request(url + "/v1/chat/completions", raw=b"[1, 2]")
+        self.assertEqual(code, 400)
+        self.assertEqual(coordinator.calls, [])
+        code, _, text = self.chat(url, messages=[{"role": "user", "content": [{"type": "text", "text": "hi"}]}])
+        self.assertEqual(code, 200, text)
+
+    def test_request_size_and_context_are_bounded(self):
+        coordinator = StubCoordinator([11, 12])
+        _, url = self.serve(coordinator, max_body=512, max_context=8)
+        code, _, text = self.chat(url, messages=[{"role": "user", "content": "x" * 600}])
+        self.assertEqual(code, 413, text)
+        # the fake template makes a 3-token prompt: 3 + 6 > 8
+        code, _, text = self.chat(url, max_tokens=6)
+        self.assertEqual(code, 400)
+        self.assertIn("exceeds the 8-token context", json.loads(text)["error"]["message"])
+        self.assertEqual(coordinator.calls, [])
+        code, _, text = self.chat(url, max_tokens=5)
+        self.assertEqual(code, 200, text)
+        code, _, text = self.chat(url, max_tokens=None)  # the default fits the remaining context
+        self.assertEqual(code, 200, text)
+
+    def test_concurrent_sessions_are_bounded(self):
+        release = threading.Event()
+
+        class Blocking(StubCoordinator):
+            def _run(self, on_step):
+                release.wait(30)
+                yield from super()._run(on_step)
+
+        api, url = self.serve(Blocking([11, 2]), max_concurrent=2)
+        results = []
+        workers = [threading.Thread(target=lambda: results.append(self.chat(url)[0])) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        deadline = time.monotonic() + 10
+        while api.slots._value and time.monotonic() < deadline:
+            time.sleep(0.01)
+        code, headers, text = self.chat(url)
+        self.assertEqual((code, json.loads(text)["error"]["type"]), (429, "rate_limit_exceeded"))
+        self.assertEqual(headers.get("Retry-After"), "5")
+        release.set()
+        for worker in workers:
+            worker.join(30)
+        self.assertEqual(results, [200, 200])
+        self.assertEqual(self.chat(url)[0], 200)  # slots are returned
+
+    def test_stop_string_across_streamed_chunks(self):
+        # FakeTokenizer streams "t11 ", "t12 ", "t13 ": the stop string "1 t12" spans the first two chunks
+        _, url = self.serve(StubCoordinator([11, 12, 13]))
+        code, _, text = self.chat(url, stream=True, stop="1 t12")
+        self.assertEqual(code, 200)
+        events = [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: {")]
+        content = [e["choices"][0]["delta"].get("content") for e in events if e["choices"]]
+        self.assertEqual("".join(c for c in content if c), "t1")
+        self.assertEqual(events[-1]["choices"][0]["finish_reason"], "stop")
+        self.assertIn("data: [DONE]", text)
+        code, _, text = self.chat(url, stop=["1 t12"])
+        self.assertEqual(json.loads(text)["choices"][0]["message"]["content"], "t1")
+
+    def test_unready_pipeline_rejects_discovery_and_new_chats(self):
+        broken = [GOOD_CHAIN[0], GOOD_CHAIN[2], GOOD_CHAIN[1], GOOD_CHAIN[3]]
+        for runtime, problem in ((StubRuntime(GOOD_CHAIN[:3]), "3 of 4 stages answered"),
+                                 (StubRuntime(broken), "stages answered in order"),
+                                 (StubRuntime([*GOOD_CHAIN[:1], stage_info(1, 1, 4), *GOOD_CHAIN[2:]]), "overlap"),
+                                 (StubRuntime(error=TimeoutError("stage 1 timed out")), "unreachable")):
+            coordinator = StubCoordinator([11, 2], runtime=runtime)
+            api, url = self.serve(coordinator, ready_timeout=0.5)
+            for code, headers, text in (self.request(url + "/v1/models", method="GET"), self.chat(url),
+                                        self.chat(url, stream=True)):
+                self.assertEqual(code, 503, problem)
+                self.assertEqual(headers.get("Retry-After"), "30")
+                self.assertEqual(json.loads(text)["error"]["type"], "pipeline_unavailable")
+                self.assertIn(problem, json.loads(text)["error"]["message"])
+            self.assertEqual(self.request(url + "/health", method="GET")[0], 503)
+            self.assertEqual(coordinator.calls, [])
+            self.assertEqual(runtime.probes, 1)  # failed probes are cached briefly, not repeated per request
+        api, url = self.serve(StubCoordinator([11, 2]))
+        self.assertEqual(self.request(url + "/v1/models", method="GET")[0], 200)
+        code, _, text = self.request(url + "/v1/pipeline", method="GET")
+        self.assertEqual((code, json.loads(text)["ready"]), (200, True))
+
+    def test_stage_failure_invalidates_cached_readiness(self):
+        from pipeline.runtime import StageUnavailable
+        runtime = StubRuntime()
+        _, url = self.serve(StubCoordinator([], StageUnavailable("stage 2 down"), runtime=runtime))
+        self.assertEqual(self.chat(url)[0], 503)
+        self.assertEqual(runtime.probes, 1)
+        self.request(url + "/v1/models", method="GET")
+        self.assertEqual(runtime.probes, 2)  # the failure forced a fresh probe
+
+
+@unittest.skipUnless(os.environ.get("CPU_SHARD_QWEN3_06B_STAGES"), "set CPU_SHARD_QWEN3_06B_STAGES to split Qwen3-0.6B stages")
+class TestInt8ReplayOnQwen3(unittest.TestCase):
+    """The original failure: int8w Qwen3-0.6B, stage 2 loses its state after 40 tokens."""
+
+    def test_replay_matches_uninterrupted_greedy_output(self):
+        from transformers import AutoTokenizer
+        root = Path(os.environ["CPU_SHARD_QWEN3_06B_STAGES"])
+        runtimes, next_url, servers = {}, None, []
+        for index in (3, 2, 1, 0):
+            stage, manifest = load_stage(root / f"stage-{index}", dtype="f32", quant="int8w")
+            runtimes[index] = StageRuntime(stage, manifest, next_url=next_url, next_key=KEY)
+            if index:
+                server = serve(Config(KEY), "127.0.0.1", 0, routes=runtimes[index].routes())
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                servers.append(server)
+                next_url = f"http://127.0.0.1:{server.server_address[1]}"
+        self.addCleanup(lambda: [s.shutdown() for s in servers])
+        tokenizer = AutoTokenizer.from_pretrained(root / "tokenizer")
+        prompts = json.loads((Path(__file__).with_name("prompts.json")).read_text())
+        for prompt in prompts:
+            ids = tokenizer.apply_chat_template(prompt["messages"], add_generation_prompt=True,
+                                                return_dict=True)["input_ids"]
+            coordinator = Coordinator(runtimes[0])
+            reference = list(coordinator.generate(ids, 64))
+
+            def on_step(result, seen=[]):
+                if len(seen) == 40:
+                    runtimes[2].sessions.clear()
+                seen.append(result)
+            self.assertEqual(list(coordinator.generate(ids, 64, on_step=on_step)), reference, prompt["id"])
+            self.assertEqual(coordinator.replays, 1)
 
 
 if __name__ == "__main__":

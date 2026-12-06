@@ -1,0 +1,5 @@
+# Capacity test: Qwen3-14B (40c069824f4251a91eefaf281ebe4c544efd3e18) in bf16, about 29.5 GB of weights,
+# on four CPU Basic Spaces with a 16 GB limit each. Short context: prompts of at most 40 tokens, 32 output tokens.
+# Run: python3 tools/research/pipe.py matrix --owner OWNER tools/research/matrix/qwen3-14b.txt \
+#        --model Qwen/Qwen3-14B --revision 40c069824f4251a91eefaf281ebe4c544efd3e18 --tag qwen3-14b --apply
+bf16-s4-compute|--ranges 0-11,11-22,22-32,32-40 --dtype bf16|--skip long --no-thinking

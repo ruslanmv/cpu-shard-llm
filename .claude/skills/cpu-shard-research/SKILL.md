@@ -18,6 +18,8 @@ The `cpu-shard` MCP server in `.mcp.json` exposes the same operations as tools (
 - Pin every model by revision. Never report a benchmark whose stages did not all load the expected settings:
   `pipeline.bench --expect dtype=...,quant=...,wire=...` enforces this (a lost Space restart once left one stage on bf16).
 - llama-server reuses cached prompt prefixes; `pipeline.bench` sends `cache_prompt: false` so TTFT is real.
+- Speculative decoding is off by default; benchmark it with `pipeline.bench --speculative`.
+- After changing replay or streaming, also run `CPU_SHARD_QWEN3_06B_STAGES=/models/stages/qwen3-0.6b-4 python3 -m unittest pipeline.test_pipeline` (int8w replay on a real model).
 - Record where each result ran (local processes, containers, live Spaces, ZeroGPU) and the exact settings.
 
 ## Steps

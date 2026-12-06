@@ -26,4 +26,4 @@ for _ in $(seq 1 180); do
   fi
   sleep 1
 done
-echo "not ready; see $RUN_DIR"; tail -5 "$RUN_DIR"/stage-*.log; exit 1
+echo "not ready; see $RUN_DIR"; tail -n 5 "$RUN_DIR"/stage-*.log; exit 1
