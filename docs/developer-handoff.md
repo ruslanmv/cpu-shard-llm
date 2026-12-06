@@ -47,7 +47,13 @@ On December 6, four live CPU Basic Spaces loaded Qwen3-14B bf16 (about 29.5 GB, 
 
 After that first request, the Hugging Face ingress answered Space-to-Space calls with HTTP 429 for at least 7 minutes, and readiness returned 503. Records: [`capacity-qwen3-14b-attempt2.json`](../results/pipeline/capacity-qwen3-14b-attempt2.json), and attempt 1 in [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). The Spaces are paused.
 
-**To finish:** the operator stores a read-only token as the `STAGE_NEXT_HF_TOKEN` secret on `cpu-shard-pipe-0`, `-1`, and `-2`, in Space settings or with `STAGE_NEXT_HF_TOKEN=... deploy.py up --apply`. Then rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt) and pause the Spaces. Get approval before waking them.
+**Attempt 3, with a read token:** the operator set `STAGE_NEXT_HF_TOKEN` on all four Spaces. Readiness passed, but the first `/v1/forward` from stage 0 to stage 1 got 429 at the ingress, even though it was authenticated, and every call between Spaces failed for at least 9 minutes after ([`capacity-qwen3-14b-attempt3.json`](../results/pipeline/capacity-qwen3-14b-attempt3.json)). The Spaces are paused.
+
+**Options, each needing the operator's approval before waking the Spaces:**
+1. Retry once after a day, in case the limit is a daily volume.
+2. Ask Hugging Face whether Space-to-Space traffic has a documented limit.
+3. Use fewer hops per token: Qwen3-14B int8w (about 15 GB) on two Spaces makes one Space-to-Space call per token instead of three.
+4. Use a transport that does not pass through the Space ingress for every token.
 
 ## Next milestone: Qwen3-30B-A3B
 

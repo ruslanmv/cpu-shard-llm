@@ -194,7 +194,8 @@ Qwen3-14B (`40c0698`) in bf16 is about 29.5 GB of weights, almost twice one Spac
 | 3 (head) | 32–40 | 6.80 GB | 9.68 GB | 32 s |
 
 - **One measured request** (14 prompt tokens, thinking off): 30.9 s to the first token and 0.40 tok/s decode. Decode compute is 0.49–0.71 s per stage, consistent with reading all 29.5 GB of bf16 weights once per token on 2-vCPU hosts. The ZeroGPU reference reaches 23.9 tok/s.
-- **Benchmark blocked.** The benchmark could not run: after the first request, Space-to-Space calls got HTTP 429 from the Hugging Face ingress for at least 7 minutes. Readiness turned that into 503 `pipeline_unavailable` for clients, as designed. Authenticating those calls with a read token in `STAGE_NEXT_HF_TOKEN` is the next step.
+- **Benchmark blocked.** The benchmark could not run: after the first request, Space-to-Space calls got HTTP 429 from the Hugging Face ingress for at least 7 minutes. Readiness turned that into 503 `pipeline_unavailable` for clients, as designed.
+- **A token did not help.** Attempt 3 authenticated every Space-to-Space call with a read token (`STAGE_NEXT_HF_TOKEN`). The chain probe passed, but the first `/v1/forward` was answered 429 by the ingress and never reached stage 1. All calls between Spaces then failed for at least 9 minutes ([`capacity-qwen3-14b-attempt3.json`](../results/pipeline/capacity-qwen3-14b-attempt3.json)). On December 5 the 4B runs sustained about 7 Space-to-Space requests per second without a 429, so the limit seems to depend on accumulated traffic or on the Space, not only on request rate.
 - **Verdict.** Capacity is shown: four Spaces serve a model that no single Space can hold. A dense 14B in bf16 is far from interactive, as the model table predicted.
 
 ### Which models are worth splitting across Spaces
