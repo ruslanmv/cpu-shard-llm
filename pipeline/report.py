@@ -10,6 +10,10 @@ def load(path):
     return json.loads(Path(path).read_text())
 
 
+def name(path):
+    return Path(path).stem.replace("bench-spaces-", "").replace("reference-", "")
+
+
 def agreement(a, b):
     """Mean fraction of greedy tokens equal before the first divergence, over shared prompts."""
     shares = []
@@ -27,25 +31,36 @@ def bench_table(files, reference):
              "|---|---|---|---|---|---|---|---|---|"]
     for path in files:
         d = load(path)
-        stages = d["pipeline"]["stages"]
-        settings = stages[0]["settings"]
-        weights = settings["dtype"] + (f" + {settings['quant']}" if settings.get("quant") else "") + \
-            (f", wire {settings['wire']}" if settings.get("wire") != "f32" else "")
-        layout = " · ".join(f"{s['layers'][0]}–{s['layers'][1]}" for s in stages)
-        after = {s["stage"]: s for s in d.get("pipeline_after", d["pipeline"])["stages"]}
-        rss = " / ".join(f"{after[s['stage']]['memory'].get('peak_rss', 0) / 1e9:.1f}" for s in stages)
+        pipeline = d.get("pipeline") or {}
+        stages = pipeline.get("stages") or []
+        if stages:
+            settings = stages[0]["settings"]
+            weights = settings["dtype"] + (f" + {settings['quant']}" if settings.get("quant") else "") + \
+                (f", wire {settings['wire']}" if settings.get("wire") != "f32" else "")
+            layout = " · ".join(f"{s['layers'][0]}–{s['layers'][1]}" for s in stages)
+            after = {s["stage"]: s for s in d.get("pipeline_after", pipeline)["stages"]}
+            rss = " / ".join(f"{after[s['stage']]['memory'].get('peak_rss', 0) / 1e9:.1f}" for s in stages)
+        elif pipeline.get("server") == "llama.cpp":
+            weights = "GGUF " + Path(pipeline.get("model_path") or "?").stem.rsplit("-", 1)[-1]
+            layout, rss = "one Space, llama.cpp", "–"
+        else:  # pipeline.reference report: one device, unsharded
+            weights = d.get("label", "").rsplit(" ", 1)[-1]
+            layout = d.get("device", "one device")
+            rss = f"GPU {d['peak_gpu_memory_gb']}" if d.get("peak_gpu_memory_gb") else "–"
         short, long = d.get("short") or {}, d.get("long") or {}
-        ttft = f"{(short.get('server_ttft_ms_median') or 0) / 1000:.1f} / " + \
-            (f"{long['server_ttft_ms_median'] / 1000:.1f}" if long else "–")
+        seconds = lambda ms: f"{ms / 1000:.1f}" if ms >= 1000 else f"{ms / 1000:.2f}"  # noqa: E731
+        ttft = seconds(short.get("server_ttft_ms_median") or 0) + " / " + \
+            (seconds(long["server_ttft_ms_median"]) if long else "–")
         conc = " / ".join(f"{c['aggregate_tok_s']:.2f}" for c in d.get("concurrent", [])) or "–"
         qa = f"{d['qa']['correct']}/{d['qa']['items']}" if d.get("qa") else "–"
-        agree = agreement(d["greedy"], ref) if ref and d.get("greedy") else "–"
+        agree = agreement(d["greedy"], ref) if ref and d.get("greedy") else None
+        agree = "–" if agree is None else agree
         spec = ""
         if short.get("speculative"):
             s = short["speculative"]
             acc = sum(x["accepted"] for x in s) / max(sum(x["proposed"] for x in s), 1)
             spec = f" (draft acceptance {acc:.0%})"
-        lines.append(f"| {Path(path).stem.replace('bench-spaces-', '')} | {layout} | {weights} | "
+        lines.append(f"| {name(path)} | {layout} | {weights} | "
                      f"{short.get('decode_tok_s_median')}{spec} | {ttft} | {conc} | {rss} | {qa} | {agree} |")
     return "\n".join(lines)
 
@@ -62,7 +77,7 @@ def per_stage_table(files):
             continue
         compute = [per[k]["compute_ms"] for k in sorted(per, key=int)]
         wall = 1000 / rate
-        lines.append(f"| {Path(path).stem.replace('bench-spaces-', '')} | {' / '.join(f'{c:.0f}' for c in compute)} | "
+        lines.append(f"| {name(path)} | {' / '.join(f'{c:.0f}' for c in compute)} | "
                      f"{sum(compute):.0f} | {wall:.0f} | {wall - sum(compute):.0f} |")
     return "\n".join(lines)
 
@@ -87,7 +102,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = Path(args.results)
     files = sorted(root.glob(f"bench-spaces-{args.model}-*.json"))
-    print(bench_table(files, args.reference), "\n")
+    references = sorted(p for p in root.glob(f"reference-*{args.model}*.json") if "e2e" not in p.stem)
+    reference = args.reference or (str(references[0]) if references else None)
+    if reference:
+        print(f"*Greedy agreement: mean share of 32 greedy tokens equal to `{name(reference)}` before the first "
+              "divergence, over the 8 fixed prompts.\n")
+    print(bench_table(references + files, reference), "\n")
     print(per_stage_table(files), "\n")
     for quality in sorted(root.glob(f"quality-{args.model}*.json")):
         print(quality_table(quality), "\n")

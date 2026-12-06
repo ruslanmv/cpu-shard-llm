@@ -70,3 +70,115 @@ python3 spaces/pipeline/deploy.py pause --owner OWNER --apply
 ```
 
 `configure` sets Space variables and restarts the Spaces. Spaces beyond the layout's stage count are paused. Useful variables: `STAGE_DTYPE` (`f32`, `bf16`), `STAGE_QUANT` (`int8w`, `int4-g32-head8`, ...), `STAGE_WIRE_DTYPE` (`f32`, `bf16`), `STAGE_THREADS` (set to 2 on CPU Basic; the Space shows 16 CPUs), `STAGE_PREFILL` (`auto`, `f32`, `bf16`), and on stage 0 `STAGE_DRAFT_REPO`, `STAGE_DRAFT_REVISION`, and `STAGE_SPEC_K`.
+
+## Results: Qwen3-4B-Instruct-2507 on CPU Basic Spaces
+
+Model `Qwen/Qwen3-4B-Instruct-2507` at `cdbee75f17c01a7cc42f958dc650907174af0554`, 36 layers. Live runs on December 5–6, 2026. Each Space is a CPU Basic Space with 2 vCPUs of a Xeon Platinum 8375C (AVX-512 and VNNI; no AVX512-BF16 or AMX) and a 16 GB memory limit. Every stage ran with `STAGE_THREADS=2`. Every row was checked with `pipeline.bench --expect`, so all stages had loaded the listed settings.
+
+Workloads, all greedy and 32 output tokens:
+- **Short:** one 19-token chat prompt, median of 3 runs.
+- **Long:** a 586-token prompt.
+- **Concurrent:** 1, 2, or 4 requests at once.
+- **QA:** 24 fixed arithmetic questions.
+- **Greedy:** 8 fixed prompts, token IDs compared with the GPU reference.
+
+TTFT is measured on the server. All JSON reports are in [`results/pipeline/`](../results/pipeline). Regenerate the tables with `python3 -m pipeline.report --model qwen3-4b`.
+
+### Speed, memory, and agreement
+
+| Config | Where | Weights | Decode tok/s | TTFT short / long (s) | Aggregate tok/s at 1 / 2 / 4 | QA | Greedy agreement with GPU |
+|---|---|---|---|---|---|---|---|
+| **GPU reference** | ZeroGPU, RTX PRO 6000 Blackwell MIG 2g.48gb, transformers | bf16 | **39.7** | 0.03 / 0.05 | – | 22/24 | 1.0 |
+| llama.cpp b12977 | 1 Space | GGUF Q8_0 | **4.00** | 1.7 / 43.9 | 3.00 / 4.60 / 6.32 | 22/24 | 0.92 |
+| torch pipeline, 1 stage (0–36) | 1 Space | int8w | 3.34 | 1.4 / 31.2 | 2.88 / 3.07 / 3.17 | – | 0.92 |
+| torch pipeline, 2 stages (0–22 · 22–36) | 2 Spaces | int8w | 2.64 | 1.9 / 35.2 | 2.46 / 3.97 / 4.51 | – | 0.92 |
+| torch pipeline, 4 stages, measured layout (0–11 · 11–22 · 22–33 · 33–36) | 4 Spaces | int8w | 2.42 (repeats 1.88, 2.17) | 2.0 / 34.7 | 2.14 / 4.05 / 6.68 | 22/24 | 0.92 |
+| same, bf16 activations between stages | 4 Spaces | int8w, wire bf16 | 2.50 | 2.0 / – | 2.15 / 4.15 / 6.69 | – | 0.92 |
+| same, Qwen3-0.6B int8w draft, k = 4 | 4 Spaces | int8w + speculative | 2.26 (acceptance 40%) | 2.0 / 35.4 | – | – | – |
+| torch pipeline, 4 stages, compute layout (0–10 · 10–20 · 20–30 · 30–36) | 4 Spaces | int8w | 1.94 | 2.4 / 42.1 | 1.65 / 3.10 / 4.33 | 22/24 | 0.92 |
+| same layout | 4 Spaces | int4-g32-head8 | 2.12 | 1.8 / – | – | 22/24 | **0.46** |
+| same layout | 4 Spaces | bf16 | 1.26 | 3.8 / 76.0 | 1.22 / 2.46 / 4.29 | 22/24 | 1.0 |
+| same layout, fp32 prefill | 4 Spaces | bf16 | 1.15 | 8.1 / 37.9 | 0.89 / 1.61 / 2.29 | 22/24 | 0.92 |
+| same layout | 4 Spaces | f32 | 1.05 | 2.6 / – | – | 22/24 | 1.0 |
+
+How the columns are measured:
+- **Greedy agreement:** the mean share of the 32 greedy tokens that match the GPU bf16 reference before the first divergence, over the 8 prompts.
+- **llama.cpp agreement:** computed from the server's text, re-tokenized with the checkpoint's tokenizer.
+- **ZeroGPU end to end:** five `chat` requests, each in its own GPU allocation, took 0.4 s median and 2.2 s for the first (`reference-zerogpu-qwen3-4b-bf16-e2e.json`).
+- **Peak memory:** the torch int8w stage holding all 36 layers peaked at 15.1 GB RSS, close to the 16 GB limit. The four-stage int8w stages peaked at 5–9 GB. Per-stage figures are in the JSON files.
+
+### Where a token's time goes (four stages, int8w, measured layout)
+
+| Stage | 0 (embed, 0–11) | 1 (11–22) | 2 (22–33) | 3 (33–36, norm, head) | Sum of compute | Wall per token | Transport and overhead |
+|---|---|---|---|---|---|---|---|
+| Decode ms | 93 | 101 | 96 | 52 | 343 | 414 | 71 |
+
+Stages compute one after another for a single request, so splitting a dense model does not shorten a token's compute. It adds about 20 ms of transport per hop:
+- the one-stage run spends 298 ms per token;
+- the two-stage run spends 360 ms of compute plus 19 ms of transport;
+- the four-stage run spends about 340–430 ms of compute plus 60–100 ms of transport.
+
+More stages do raise throughput under concurrent requests, because different requests occupy different stages at once. At 4 concurrent requests the aggregate rises from 3.2 to 4.5 to 6.7 tok/s for 1, 2, and 4 Spaces.
+
+### Findings
+
+- **Kernels matter more than placement.** The same int8 weights decode at 1.9–2.4 tok/s across four Spaces and at 4.0 tok/s through llama.cpp on one Space. Weight-only int8 for small batches doubled the rate of bf16 (1.26 to 2.42 tok/s). These Spaces' CPUs have no native bf16, so bf16 weights run at fp32 speed.
+- **Placement is within host noise.**
+  - The measured layout (2.42, 1.88 and 2.17 tok/s in three runs) and the compute layout (1.94) overlap.
+  - Per-stage times for the same stage varied by up to 2× between runs; for example, stage 2 took 96 ms in one run and 173 ms in another.
+  - These Spaces are shared hosts. Three repeats are the minimum for any placement claim.
+- **Quantization at the quality floor.** int8w meets the floor: top-1 98.3% and KL 0.0016 against fp32, and QA unchanged. int4-g32 is 9% faster than int8w on the same layout but fails the floor: top-1 91.2%, KL 0.081, and greedy agreement with the GPU 0.46. llama.cpp Q8_0 is at about the same quality as int8w (top-1 98.8%, KL 0.0013 against F16), and Q4_K_M fails (92.2%, 0.030).
+- **Activations between stages.** Sending bf16 instead of f32 halves the payload. It cut the transport share from 71 to 61 ms per token and did not change quality (top-1 99.95% against an all-f32 run).
+- **Batching.** The pipeline overlaps concurrent requests across stages but does not batch them inside a stage. llama.cpp batches up to 4 slots per Space.
+- **Speculative decoding** did not pay off here.
+  - A Qwen3-0.6B draft was accepted 40% of the time on the short prompt and 58% on the long prompt.
+  - Drafting cost about 200 ms per round on stage 0. Each verification pass through all four stages cost about 830 ms.
+  - The decode rate fell to 2.26 tok/s against 2.42 tok/s without speculation.
+  - Its output is identical to plain greedy decoding in unit tests and local runs.
+  - Two live speculative runs ended with dropped connections at stage 0. The same requests pass locally, with or without streaming and with early stop tokens. The cause is still open; the next live run should capture the Space logs.
+- **Prefill is compute-bound.**
+  - A 586-token prompt needs about 4 TFLOP. At roughly 100 GFLOP/s per 2-vCPU Space, that takes 31–44 s on any CPU layout.
+  - For prompts of this length, torch with fp32 GEMM for large batches prefills faster than llama.cpp on these CPUs (31 s against 44 s).
+  - The GPU takes 50 ms.
+  - Measure llama.cpp with `cache_prompt: false`. Otherwise it reuses the previous request's prefix and reports 0.3 s.
+
+### Decision
+
+- **Quality floor:** top-1 agreement of at least 98% and mean KL of at most 0.005 against full precision on wikitext-2, with QA within one item of the reference. This floor was set during the research, after the first quantization results. Settings that meet it: bf16 for the 4B model only (the 0.6B bf16 run reaches 97.7%), int8w, bf16 activations between stages, and llama.cpp Q8_0. int4 and Q4_K_M fail.
+- **Fastest configuration that meets the floor for Qwen3-4B:** llama.cpp Q8_0 on one CPU Basic Space, at 4.0 tok/s decode and 1.7 s TTFT for a short prompt. Use the other Spaces as independent replicas for throughput rather than as pipeline stages.
+- **Best four-Space pipeline:** int8w on the measured layout with bf16 activations, at 2.2–2.5 tok/s and 6.7 tok/s aggregate at 4 concurrent requests.
+- **Against the GPU:** single-GPU bf16 decodes 10× faster than the best CPU setting and answers a short prompt in 30 ms instead of 1.4–2 s.
+
+### Which models are worth splitting across Spaces
+
+The measurements give the rule:
+- **Speed is set by the active parameters per token.** Each Space decodes at about 60–75 ms per billion active int8 parameters, plus about 20 ms per hop.
+- **Sharding only buys memory.** It is worth it when the weights at the quality floor (int8 or Q8_0) do not fit one Space with its KV cache. That means roughly 10–12 GB of weights, about 10B parameters.
+
+The table below is an estimate from those per-Space rates, not a measurement.
+
+| Model class | Example | Int8 weights | Spaces | Expected decode | Verdict |
+|---|---|---|---|---|---|
+| Dense, up to about 8B | Qwen3-4B, Llama-3.1-8B | 4–9 GB | 1 | 2–4 tok/s | Do not shard. Run one replica per Space. |
+| Dense, 14B | Qwen3-14B | about 15 GB | 2 | about 1 tok/s | Fits only when split, but too slow to be interactive |
+| Dense, 32B | Qwen3-32B | about 34 GB | 3–4 | about 0.4 tok/s | Not worth it |
+| **Mixture of experts, about 3B active** | **Qwen3-30B-A3B-Instruct-2507** (30.5B total, 3.3B active) | about 32 GB (Q8_0) | **3–4** | **about 2–3 tok/s** | **Best candidate** |
+| Mixture of experts, about 3.6B active | gpt-oss-20b (21B total) | about 13 GB (MXFP4) | 1–2 | about 3 tok/s | Borderline: may fit one Space with a short context |
+
+Splitting fits Qwen3-30B-A3B best:
+- At Q8_0 its 32 GB of weights need three or four Spaces.
+- Each token touches about 3.3B parameters, the same as the 4B model measured here. That puts its quality in a larger class at about the 4B model's speed.
+- Two paths to implement it:
+  - Mixture-of-experts layers (router plus top-8 of 128 experts) in `pipeline/model.py`, with int8w experts.
+  - Running llama.cpp's own RPC backend between Spaces through the HTTPS transport. This reuses the GGUF kernels, which were 1.6× faster here.
+- Both must first pass the quality floor locally with `pipeline.quality`.
+
+## Research tooling
+
+| Path | Use |
+|---|---|
+| [`tools/research/pipe.py`](../tools/research/pipe.py) | Live Space operations: `status`, `wait`, `settle`, and `matrix`. `settle` restarts any Space still on old settings. `matrix` resumes a matrix file such as [`tools/research/matrix/qwen3-4b.txt`](../tools/research/matrix/qwen3-4b.txt). |
+| [`tools/research/local4.sh`](../tools/research/local4.sh) | Starts a four-process local pipeline from split stage directories. |
+| [`spaces/zerogpu-reference/`](../spaces/zerogpu-reference) | Gradio ZeroGPU Space that runs `pipeline.reference.measure`. `deploy.py up`, `measure`, `chat`, and `pause`. |
+| [`tools/mcp/server.py`](../tools/mcp/server.py) | MCP server for Claude, registered in [`.mcp.json`](../.mcp.json). Tools: results, report, quality check, Space and pipeline status, and dry-run-by-default configure, pause, and matrix. `--http PORT` with `MCP_TOKEN` serves Streamable HTTP for hosting as a remote connector. Changes over HTTP stay disabled unless `MCP_ALLOW_APPLY=1`. |
+| [`.claude/skills/cpu-shard-research/`](../.claude/skills/cpu-shard-research/SKILL.md) | The research workflow and its rules, for Claude Code sessions in this repository. |

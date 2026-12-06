@@ -1,0 +1,258 @@
+{
+ "label": "int8w-s4-measured-repeat3: --ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w",
+ "endpoint": "https://ruslanmv-cpu-shard-pipe-0.hf.space",
+ "started": "2026-12-05T21:30:07Z",
+ "max_tokens": 32,
+ "pipeline": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "e215992dbd7d4ed8",
+    "layers": [
+     0,
+     11
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 9917640704,
+     "peak_rss": 9026375680,
+     "rss": 3691106304
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 21.9,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   },
+   {
+    "instance": "3821f7c6f53a4496",
+    "layers": [
+     11,
+     22
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7938551808,
+     "peak_rss": 5281693696,
+     "rss": 2105131008
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 30.1,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 1
+   },
+   {
+    "instance": "250519e35d03441f",
+    "layers": [
+     22,
+     33
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7242944512,
+     "peak_rss": 5492744192,
+     "rss": 2068672512
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 20.2,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 2
+   },
+   {
+    "instance": "2942b64706f44597",
+    "layers": [
+     33,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 14406160384,
+     "peak_rss": 6535192576,
+     "rss": 1347883008
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 24.0,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 3
+   }
+  ],
+  "replays": 0
+ },
+ "short": {
+  "reps": 3,
+  "prompt_tokens": 19,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 2410.712,
+  "server_ttft_ms_median": 2280.04,
+  "decode_tok_s_median": 2.174,
+  "speculative": null,
+  "prefill_per_stage_ms": {
+   "0": 715.289,
+   "1": 630.42,
+   "2": 702.842,
+   "3": 190.539
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 109.462,
+    "next_ms": 340.081
+   },
+   "1": {
+    "compute_ms": 106.993,
+    "next_ms": 225.518
+   },
+   "2": {
+    "compute_ms": 96.504,
+    "next_ms": 95.097
+   },
+   "3": {
+    "compute_ms": 61.752,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "concurrent": [
+  {
+   "concurrency": 1,
+   "requests": 1,
+   "completion_tokens": 32,
+   "wall_s": 16.51,
+   "aggregate_tok_s": 1.938,
+   "per_request_tok_s_median": 2.137
+  },
+  {
+   "concurrency": 2,
+   "requests": 2,
+   "completion_tokens": 64,
+   "wall_s": 17.92,
+   "aggregate_tok_s": 3.572,
+   "per_request_tok_s_median": 2.087
+  },
+  {
+   "concurrency": 4,
+   "requests": 4,
+   "completion_tokens": 128,
+   "wall_s": 21.77,
+   "aggregate_tok_s": 5.881,
+   "per_request_tok_s_median": 1.716
+  }
+ ],
+ "pipeline_after": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "e215992dbd7d4ed8",
+    "layers": [
+     0,
+     11
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 9917640704,
+     "peak_rss": 9026375680,
+     "rss": 3806851072
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 21.9,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   },
+   {
+    "instance": "3821f7c6f53a4496",
+    "layers": [
+     11,
+     22
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7938551808,
+     "peak_rss": 5281693696,
+     "rss": 2268229632
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 30.1,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 1
+   },
+   {
+    "instance": "250519e35d03441f",
+    "layers": [
+     22,
+     33
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7242944512,
+     "peak_rss": 5492744192,
+     "rss": 2212298752
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 20.2,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 2
+   },
+   {
+    "instance": "2942b64706f44597",
+    "layers": [
+     33,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 14406160384,
+     "peak_rss": 6535192576,
+     "rss": 1435901952
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 24.0,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 3
+   }
+  ],
+  "replays": 0
+ },
+ "finished": "2026-12-05T21:31:57Z"
+}

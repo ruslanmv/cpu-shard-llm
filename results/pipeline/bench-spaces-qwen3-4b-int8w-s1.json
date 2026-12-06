@@ -1,0 +1,328 @@
+{
+ "label": "int8w-s1: --ranges 0-36 --dtype f32 --quant int8w",
+ "endpoint": "https://ruslanmv-cpu-shard-pipe-0.hf.space",
+ "started": "2026-12-05T21:04:30Z",
+ "max_tokens": 32,
+ "pipeline": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "d46e14e200c24a12",
+    "layers": [
+     0,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 16000000000,
+     "peak_rss": 15061045248,
+     "rss": 8200519680
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 54.5,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   }
+  ],
+  "replays": 0
+ },
+ "short": {
+  "reps": 3,
+  "prompt_tokens": 19,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 1504.708,
+  "server_ttft_ms_median": 1381.39,
+  "decode_tok_s_median": 3.344,
+  "speculative": null,
+  "prefill_per_stage_ms": {
+   "0": 1380.606
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 298.377,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "long": {
+  "reps": 3,
+  "prompt_tokens": 586,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 31447.515,
+  "server_ttft_ms_median": 31172.84,
+  "decode_tok_s_median": 3.097,
+  "speculative": null,
+  "prefill_per_stage_ms": {
+   "0": 5587.864
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 322.172,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "concurrent": [
+  {
+   "concurrency": 1,
+   "requests": 1,
+   "completion_tokens": 32,
+   "wall_s": 11.12,
+   "aggregate_tok_s": 2.877,
+   "per_request_tok_s_median": 3.345
+  },
+  {
+   "concurrency": 2,
+   "requests": 2,
+   "completion_tokens": 64,
+   "wall_s": 20.83,
+   "aggregate_tok_s": 3.072,
+   "per_request_tok_s_median": 1.689
+  },
+  {
+   "concurrency": 4,
+   "requests": 4,
+   "completion_tokens": 128,
+   "wall_s": 40.41,
+   "aggregate_tok_s": 3.168,
+   "per_request_tok_s_median": 0.849
+  }
+ ],
+ "greedy": {
+  "physics": [
+   785,
+   12884,
+   7952,
+   6303,
+   1576,
+   34615,
+   304,
+   279,
+   9237,
+   594,
+   16566,
+   44477,
+   6303,
+   3100,
+   803,
+   1091,
+   1008,
+   7987,
+   4152,
+   311,
+   1181,
+   23327,
+   45306,
+   13,
+   1096,
+   36967,
+   6303,
+   3100,
+   24491,
+   1039,
+   6414,
+   504
+  ],
+  "arithmetic": [
+   19,
+   15,
+   16
+  ],
+  "code": [
+   39814,
+   0,
+   5692,
+   594,
+   264,
+   13027,
+   729,
+   429,
+   4675,
+   279,
+   3070,
+   77,
+   7563,
+   79683,
+   1372,
+   334,
+   1667,
+   458,
+   3070,
+   2015,
+   1388,
+   5486,
+   334,
+   1447,
+   73594,
+   12669,
+   198,
+   750,
+   75698,
+   1445,
+   982,
+   262
+  ],
+  "json": [
+   4913,
+   8926,
+   788,
+   330,
+   52854,
+   16032,
+   497,
+   330,
+   11141,
+   788,
+   330,
+   48752,
+   9207
+  ],
+  "summary": [
+   12,
+   3070,
+   34112,
+   95549,
+   95518,
+   576,
+   7015,
+   76562,
+   705,
+   3015,
+   504,
+   35517,
+   11,
+   43136,
+   11,
+   323,
+   53180,
+   11,
+   13054,
+   432,
+   1119,
+   3015,
+   37652,
+   429,
+   37168,
+   1119,
+   279,
+   12884,
+   13,
+   2303,
+   12,
+   3070
+  ],
+  "translate": [
+   8747,
+   43515,
+   8767,
+   4458,
+   591,
+   5908,
+   48506,
+   3784,
+   834,
+   1704,
+   75045,
+   3845,
+   5517,
+   258,
+   13
+  ],
+  "reasoning": [
+   1249,
+   1477,
+   1246,
+   1293,
+   279,
+   8411,
+   4990,
+   11,
+   32256,
+   279,
+   24915,
+   882,
+   504,
+   279,
+   18647,
+   882,
+   382,
+   48941,
+   552,
+   25,
+   220,
+   16,
+   19,
+   25,
+   16,
+   15,
+   2303,
+   8838,
+   3936,
+   25,
+   220,
+   16
+  ],
+  "list": [
+   20,
+   18,
+   11,
+   220,
+   20,
+   24,
+   11,
+   220,
+   21,
+   16,
+   11,
+   220,
+   21,
+   22,
+   11,
+   220,
+   22,
+   16
+  ]
+ },
+ "pipeline_after": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "d46e14e200c24a12",
+    "layers": [
+     0,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 16000000000,
+     "peak_rss": 15061045248,
+     "rss": 10020446208
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 54.5,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   }
+  ],
+  "replays": 0
+ },
+ "finished": "2026-12-05T21:09:29Z"
+}

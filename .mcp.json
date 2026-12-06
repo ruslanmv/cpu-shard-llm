@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "cpu-shard": {
+      "command": "python3",
+      "args": ["tools/mcp/server.py"],
+      "env": {"CPU_SHARD_OWNER": "ruslanmv"}
+    }
+  }
+}

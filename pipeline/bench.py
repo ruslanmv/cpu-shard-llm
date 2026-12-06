@@ -23,6 +23,7 @@ import re
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 
 PROMPTS = json.loads(Path(__file__).with_name("prompts.json").read_text())
@@ -76,7 +77,10 @@ class Client:
             return json.load(response)
 
     def chat(self, messages, max_tokens, stream=False):
-        body = {"model": "cpu-mesh", "messages": messages, "max_tokens": max_tokens, "temperature": 0}
+        # cache_prompt=false stops llama-server from reusing a previous request's prefix,
+        # which would hide prefill time; the pipeline has no prompt cache and ignores it.
+        body = {"model": "cpu-mesh", "messages": messages, "max_tokens": max_tokens, "temperature": 0,
+                "cache_prompt": False}
         if self.template_kwargs:
             body["chat_template_kwargs"] = self.template_kwargs
         if not stream:
@@ -161,6 +165,19 @@ def concurrency(client, level, max_tokens):
             "per_request_tok_s_median": median([decode_rate(r["cpu_shard"]) or 0 for r in results])}
 
 
+def describe(client):
+    """The pipeline's /v1/pipeline, or llama-server's /props for the single-node reference."""
+    try:
+        return client.get("/v1/pipeline")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    props = client.get("/props")
+    return {"server": "llama.cpp", "ready": True, "model_path": props.get("model_path"),
+            "build_info": props.get("build_info"), "n_ctx": (props.get("default_generation_settings") or {}).get("n_ctx"),
+            "total_slots": props.get("total_slots"), "stages": []}
+
+
 def check_settings(pipeline, expect):
     """Return {stage: {key: actual}} for stages whose settings differ from 'k=v,...'.
 
@@ -199,7 +216,7 @@ def main(argv=None):
     client = Client(args.endpoint, os.environ[args.key_env], args.timeout,
                     {"enable_thinking": False} if args.no_thinking else {})
     report = {"label": args.label, "endpoint": args.endpoint, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "max_tokens": args.max_tokens, "pipeline": client.get("/v1/pipeline")}
+              "max_tokens": args.max_tokens, "pipeline": describe(client)}
     mismatched = check_settings(report["pipeline"], args.expect)
     if mismatched:
         print("stage settings differ from --expect:", mismatched, file=sys.stderr)
@@ -240,7 +257,7 @@ def main(argv=None):
             else:
                 report["greedy"][prompt["id"]] = ids
         save()
-    report["pipeline_after"] = client.get("/v1/pipeline")
+    report["pipeline_after"] = describe(client)
     report["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save()
     print("saved", path)

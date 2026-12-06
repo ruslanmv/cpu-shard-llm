@@ -1,0 +1,230 @@
+{
+ "label": "int8w-s4-measured-spec4-rerun: --ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w --draft-model Qwen/Qwen3-0.6B --draft-revision c1899de289a04d12100db370d81485cdf75e47ca --draft-dtype f32 --draft-quant int8w --spec-k 4",
+ "endpoint": "https://ruslanmv-cpu-shard-pipe-0.hf.space",
+ "started": "2026-12-05T21:32:46Z",
+ "max_tokens": 32,
+ "pipeline": {
+  "ready": true,
+  "stages": [
+   {
+    "instance": "14e76d9d295b4829",
+    "layers": [
+     0,
+     11
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 9663340544,
+     "peak_rss": 7874121728,
+     "rss": 5504999424
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 17.1,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 0
+   },
+   {
+    "instance": "59b59745550346f0",
+    "layers": [
+     11,
+     22
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 8178552832,
+     "peak_rss": 3971063808,
+     "rss": 2053238784
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 29.9,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 1
+   },
+   {
+    "instance": "cabc2e53f1634954",
+    "layers": [
+     22,
+     33
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 6627172352,
+     "peak_rss": 5214973952,
+     "rss": 2078937088
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 27.7,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 2
+   },
+   {
+    "instance": "83c9459762c94ef2",
+    "layers": [
+     33,
+     36
+    ],
+    "memory": {
+     "cgroup_max": 16000000000,
+     "cgroup_peak": 7664082944,
+     "peak_rss": 6532112384,
+     "rss": 1292447744
+    },
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554:0-11,11-22,22-33,33-36",
+    "settings": {
+     "dtype": "f32",
+     "load_s": 22.4,
+     "quant": "int8w",
+     "threads": 2,
+     "wire": "f32"
+    },
+    "stage": 3
+   }
+  ],
+  "replays": 0
+ },
+ "short": {
+  "reps": 3,
+  "prompt_tokens": 19,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 2132.664,
+  "server_ttft_ms_median": 1975.85,
+  "decode_tok_s_median": 2.261,
+  "speculative": [
+   {
+    "rounds": 13,
+    "proposed": 45,
+    "accepted": 18,
+    "draft_ms": 2686.8043422000483,
+    "verify_ms": 10767.803777009249,
+    "k": 4,
+    "decode_tok_s": 2.268
+   },
+   {
+    "rounds": 13,
+    "proposed": 45,
+    "accepted": 18,
+    "draft_ms": 2702.939066919498,
+    "verify_ms": 11068.584804888815,
+    "k": 4,
+    "decode_tok_s": 2.217
+   },
+   {
+    "rounds": 13,
+    "proposed": 45,
+    "accepted": 18,
+    "draft_ms": 2708.2847700221464,
+    "verify_ms": 10801.875664154068,
+    "k": 4,
+    "decode_tok_s": 2.261
+   }
+  ],
+  "prefill_per_stage_ms": {
+   "0": 416.056,
+   "1": 473.431,
+   "2": 804.96,
+   "3": 121.083
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 147.359,
+    "next_ms": 683.317
+   },
+   "1": {
+    "compute_ms": 196.064,
+    "next_ms": 480.638
+   },
+   "2": {
+    "compute_ms": 272.872,
+    "next_ms": 162.305
+   },
+   "3": {
+    "compute_ms": 96.306,
+    "next_ms": 0.0
+   }
+  }
+ },
+ "long": {
+  "reps": 3,
+  "prompt_tokens": 586,
+  "completion_tokens": [
+   32,
+   32,
+   32
+  ],
+  "client_ttft_ms_median": 35676.866,
+  "server_ttft_ms_median": 35446.61,
+  "decode_tok_s_median": 2.147,
+  "speculative": [
+   {
+    "rounds": 10,
+    "proposed": 36,
+    "accepted": 21,
+    "draft_ms": 2545.848264824599,
+    "verify_ms": 9099.937497987412,
+    "k": 4,
+    "decode_tok_s": 2.16
+   },
+   {
+    "rounds": 10,
+    "proposed": 36,
+    "accepted": 21,
+    "draft_ms": 2512.47028214857,
+    "verify_ms": 9537.129351170734,
+    "k": 4,
+    "decode_tok_s": 2.101
+   },
+   {
+    "rounds": 10,
+    "proposed": 36,
+    "accepted": 21,
+    "draft_ms": 2715.9398699877784,
+    "verify_ms": 8995.507395127788,
+    "k": 4,
+    "decode_tok_s": 2.147
+   }
+  ],
+  "prefill_per_stage_ms": {
+   "0": 1462.821,
+   "1": 2034.966,
+   "2": 2847.023,
+   "3": 433.481
+  },
+  "decode_per_stage_ms_median": {
+   "0": {
+    "compute_ms": 160.089,
+    "next_ms": 749.658
+   },
+   "1": {
+    "compute_ms": 221.046,
+    "next_ms": 520.88
+   },
+   "2": {
+    "compute_ms": 299.88,
+    "next_ms": 168.796
+   },
+   "3": {
+    "compute_ms": 95.844,
+    "next_ms": 0.0
+   }
+  }
+ }
+}

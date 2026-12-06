@@ -1,0 +1,14 @@
+# Qwen3-4B-Instruct-2507 matrix as run on four CPU Basic Spaces (results/pipeline/bench-spaces-qwen3-4b-*.json).
+# name|spaces/pipeline/deploy.py configure args|pipeline.bench args
+bf16-s4-compute|--ranges 0-10,10-20,20-30,30-36 --dtype bf16|
+int8w-s4-compute|--ranges 0-10,10-20,20-30,30-36 --dtype f32 --quant int8w|
+int8w-s4-measured|--ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w|
+int8w-s4-measured-repeat2|--ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w|--skip long,qa,greedy
+int8w-s4-measured-repeat3|--ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w|--skip long,qa,greedy
+int8w-s4-measured-wirebf16|--ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w --wire bf16|--skip long,qa
+int8w-s4-measured-spec4-rerun|--ranges 0-11,11-22,22-33,33-36 --dtype f32 --quant int8w --draft-model Qwen/Qwen3-0.6B --draft-revision c1899de289a04d12100db370d81485cdf75e47ca --draft-dtype f32 --draft-quant int8w --spec-k 4|--skip concurrent
+int4g32h8-s4-compute|--ranges 0-10,10-20,20-30,30-36 --dtype f32 --quant int4-g32-head8|--skip long,concurrent
+int8w-s2|--ranges 0-22,22-36 --dtype f32 --quant int8w|--skip qa
+int8w-s1|--ranges 0-36 --dtype f32 --quant int8w|--skip qa
+f32-s4-compute|--ranges 0-10,10-20,20-30,30-36 --dtype f32|--skip long,concurrent
+bf16pf32-s4-measured|--ranges 0-11,11-22,22-33,33-36 --dtype bf16|--skip qa,greedy

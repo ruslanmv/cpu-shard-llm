@@ -15,7 +15,9 @@ The [four-node rollout plan](docs/four-node-rollout.md) targets distributed infe
 
 The first Spaces milestone, an [authenticated binary tensor transport between two CPU Basic Spaces](docs/stage-transport.md), passed locally and on two live Spaces. That page has the runbook and measured stage-to-stage latency.
 
-To continue development with Claude Code, see the [project instructions](CLAUDE.md) and [implementation handoff](docs/developer-handoff.md).
+The second milestone, a [layer pipeline across four CPU Basic Spaces](docs/pipeline.md), serves one checkpoint split into layer stages through the same OpenAI-compatible API. Its output is token-identical to the unsharded model. The page reports speed, memory, and quality for Qwen3-4B against a ZeroGPU single-GPU reference and llama.cpp on one Space, and says which models are worth splitting.
+
+To continue development with Claude Code, see the [project instructions](CLAUDE.md) and [implementation handoff](docs/developer-handoff.md). The repository registers a `cpu-shard` MCP server in `.mcp.json` and a `cpu-shard-research` skill for these sessions.
 
 ## Try four processes locally
 
