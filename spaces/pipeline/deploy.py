@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create, configure, and pause the CPU Basic Spaces of one pipeline.
 
-    STAGE_KEY=... CPU_MESH_API_KEY=... python3 spaces/pipeline/deploy.py up --owner ACCOUNT
+    STAGE_KEY=... CPU_MESH_API_KEY=... STAGE_NEXT_HF_TOKEN=hf_... python3 spaces/pipeline/deploy.py up --owner ACCOUNT
     python3 spaces/pipeline/deploy.py configure --owner ACCOUNT --model Qwen/Qwen3-4B-Instruct-2507 \
         --revision SHA --ranges 0-10,10-19,19-28,28-36 --dtype bf16
     python3 spaces/pipeline/deploy.py pause --owner ACCOUNT
@@ -95,6 +95,10 @@ def main(argv=None):
                 parser.error("set STAGE_KEY (32+ chars) and CPU_MESH_API_KEY (16+ chars)")
             api.create_repo(repo, repo_type="space", space_sdk="docker", space_hardware="cpu-basic", exist_ok=True)
             api.add_space_secret(repo, "STAGE_KEY", key)
+            if os.environ.get("STAGE_NEXT_HF_TOKEN"):
+                # Space-to-Space calls go through the Hugging Face ingress, which rate-limits
+                # anonymous requests from Space egress (HTTP 429). A read token avoids that.
+                api.add_space_secret(repo, "STAGE_NEXT_HF_TOKEN", os.environ["STAGE_NEXT_HF_TOKEN"])
             if repo == repos[0]:
                 api.add_space_secret(repo, "CPU_MESH_API_KEY", api_key)
             api.create_commit(repo, [CommitOperationAdd(t, str(ROOT / s)) for t, s in FILES.items()],

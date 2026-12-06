@@ -25,8 +25,14 @@ import torch
 from pipeline.bench import LONG, PROMPTS, SHORT, qa_items, score
 
 
-def measure(model, tokenizer, device, *, max_tokens=32, reps=3, qa_count=24, greedy_tokens=32, label=""):
-    """Run the bench.py workloads on an already loaded model and return the report dict."""
+def measure(model, tokenizer, device, *, max_tokens=32, reps=3, qa_count=24, greedy_tokens=32, label="",
+            template_kwargs=None):
+    """Run the bench.py workloads on an already loaded model and return the report dict.
+
+    template_kwargs go to the chat template, e.g. {"enable_thinking": False} to match
+    pipeline.bench --no-thinking.
+    """
+    template_kwargs = dict(template_kwargs or {})
     stop = [t for t in (tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<|im_end|>")) if isinstance(t, int)]
 
     def sync():
@@ -36,7 +42,7 @@ def measure(model, tokenizer, device, *, max_tokens=32, reps=3, qa_count=24, gre
     @torch.inference_mode()
     def run(messages, limit):
         ids = tokenizer.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt",
-                                            return_dict=True)["input_ids"].to(device)
+                                            return_dict=True, **template_kwargs)["input_ids"].to(device)
         sync()
         t0 = time.perf_counter()
         out = model(ids, use_cache=True)
@@ -69,6 +75,7 @@ def measure(model, tokenizer, device, *, max_tokens=32, reps=3, qa_count=24, gre
         torch.cuda.reset_peak_memory_stats()
     report = {"label": label, "device": torch.cuda.get_device_name() if device == "cuda" else platform.processor() or "cpu",
               "torch": torch.__version__, "threads": torch.get_num_threads(), "max_tokens": max_tokens,
+              "chat_template_kwargs": template_kwargs,
               "short": speed(SHORT), "long": speed(LONG)}
     qa = []
     for question, answer in qa_items(qa_count):
@@ -91,6 +98,7 @@ def main(argv=None):
     parser.add_argument("--qa", type=int, default=24)
     parser.add_argument("--greedy-tokens", type=int, default=32)
     parser.add_argument("--threads", type=int, default=0)
+    parser.add_argument("--no-thinking", action="store_true", help="chat template enable_thinking=False")
     parser.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -104,7 +112,8 @@ def main(argv=None):
                                                  dtype=getattr(torch, args.dtype)).to(device).eval()
     load_s = time.perf_counter() - started
     report = measure(model, tokenizer, device, max_tokens=args.max_tokens, reps=args.reps, qa_count=args.qa,
-                     greedy_tokens=args.greedy_tokens, label=f"transformers {device} {args.dtype}")
+                     greedy_tokens=args.greedy_tokens, label=f"transformers {device} {args.dtype}",
+                     template_kwargs={"enable_thinking": False} if args.no_thinking else None)
     report.update(model=args.model, revision=args.revision, load_s=round(load_s, 1))
     Path(args.output).write_text(json.dumps(report, indent=1))
     print(json.dumps({k: report[k] for k in ("label", "device", "short", "long")}), "qa", report["qa"]["correct"])

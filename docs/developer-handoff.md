@@ -44,8 +44,8 @@ This work used only local processes; no hosted Space was woken or changed. See [
 ## Next milestone: Qwen3-14B bf16 across four CPU Spaces
 
 The goal is to show that four CPU Basic Spaces can serve a checkpoint whose weights (about 29.5 GB in bf16, 40 layers, revision `40c069824f4251a91eefaf281ebe4c544efd3e18`) exceed one Space's memory budget. Use short prompts and a short context (`CPU_MESH_MAX_CONTEXT` of 1024 or less), the layout `STAGE_RANGES=0-11,11-22,22-32,32-40`, and thinking off.
-- **GPU reference.** ZeroGPU bf16 with thinking off reached 23.9 tok/s, 46 ms TTFT, and 24/24 QA.
-- **First attempt.** All four stages loaded; stage 3 measured 7.28 GB RSS with a 10.11 GB peak. Calls between Spaces then failed with HTTP 429 from the Hugging Face ingress. The next run needs a read-only token in each stage's `STAGE_NEXT_HF_TOKEN` secret (`StageClient` sends it as a Bearer token).
+- **GPU reference.** ZeroGPU bf16 with thinking off reached 23.9 tok/s, 46 ms TTFT, and 24/24 QA ([`reference-zerogpu-qwen3-14b-bf16.json`](../results/pipeline/reference-zerogpu-qwen3-14b-bf16.json)).
+- **First attempt.** All four stages loaded; stage 3 measured 7.28 GB RSS with a 10.11 GB peak. Calls between Spaces then failed with HTTP 429 from the Hugging Face ingress. The next run needs a read-only token in each stage's `STAGE_NEXT_HF_TOKEN` secret (`StageClient` sends it as a Bearer token; `deploy.py up` stores it when the variable is set). Record: [`capacity-qwen3-14b-attempt1.json`](../results/pipeline/capacity-qwen3-14b-attempt1.json). Rerun [`tools/research/matrix/qwen3-14b.txt`](../tools/research/matrix/qwen3-14b.txt).
 - **Approval.** Get the operator's approval before waking or changing any hosted Space. Pause every Space after the run.
 - **Acceptance.** `/v1/pipeline` reports ready with the expected layout. The OllaBridge verifier passes. Greedy output matches the GPU reference on the fixed prompts within the agreed quality target. Record per-stage peak memory, TTFT, and decode rate.
 
