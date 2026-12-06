@@ -32,16 +32,24 @@ The next candidate is a mixture-of-experts model whose int8 weights need several
 
 Research tooling for later sessions is in `tools/research/`, `tools/mcp/server.py` (registered in `.mcp.json`), `spaces/zerogpu-reference/`, and the `cpu-shard-research` skill. Pause every Space after a live run.
 
-## Streaming and recovery: in progress
+## Streaming and recovery: done (local fixtures)
 
-- **Exact replay.** After a stage loses state, the coordinator replays the calls it recorded, with their original prefill and decode boundaries, and checks that each returns the same tokens. The earlier replay resent generated tokens as one prefill batch. With int8w that changed greedy output for 2 of 8 Qwen3-0.6B prompts; exact replay makes all 8 match.
-- **HTTP errors before the first token.** A failure before the first token returns a JSON error: 503 with `Retry-After`, or 502. A failure mid-stream ends the stream without `[DONE]`.
-- **Speculative decoding is opt-in.**
-- **Model-dependent test.** `TestInt8ReplayOnQwen3` runs only when `CPU_SHARD_QWEN3_06B_STAGES` points to split Qwen3-0.6B stages.
+This work used only local processes; no hosted Space was woken or changed. See [Recovery and streaming](pipeline.md#recovery-and-streaming).
+- **Readiness.** `/health`, `/v1/models`, and new chats require a verified chain: one immutable 40-hex revision, every stage in order, and layer ranges that cover the model exactly once, matching `STAGE_RANGES` if it is set. The probe is bounded by `CPU_MESH_READY_TIMEOUT`. Otherwise those endpoints return 503 `pipeline_unavailable` with `Retry-After` and the reason. New requests with a stage down fail in milliseconds instead of after 60 s.
+- **Request limits.** Validation, body size (413), prompt plus output against the context (400), and concurrent generations (429, at most `STAGE_MAX_SESSIONS`) are all checked before any stage is called. Prefill and the first token still come before SSE headers. A failure mid-stream sends an error event and no `[DONE]`. Stop strings that span streamed chunks are never partly sent.
+- **Exact replay.** Replay keeps the original prefill and decode boundaries and checks every replayed result. `TestInt8ReplayTokens` runs real int8w weights in CI. It compares resumed tokens with an uninterrupted run, and it fails on the earlier one-batch replay. `TestInt8ReplayOnQwen3` still needs `CPU_SHARD_QWEN3_06B_STAGES`; it passed 8 of 8.
+- **Speculative decoding stays opt-in** until the live stage-0 disconnects are explained; capture the Space logs on the next run that enables it.
+- **Evidence.** The four-stage SmolLM2 smoke test passed the OllaBridge verifier, directly and through the OllaBridge Cloud adapter. The local failure runs are listed in the [correctness table](pipeline.md#correctness).
 
-**Next milestones:**
-1. A capacity test with Qwen3-14B in bf16 and a short context. Its weights exceed one Space's 16 GB limit, so four Spaces must hold it.
-2. Qwen3-30B-A3B, once mixture-of-experts execution and memory-bounded weight loading exist. Its projected 2–3 tok/s is a hypothesis for that benchmark.
+## Next milestone: Qwen3-14B bf16 across four CPU Spaces
+
+The goal is to show that four CPU Basic Spaces can serve a checkpoint whose weights (about 29.5 GB in bf16, 40 layers, revision `40c069824f4251a91eefaf281ebe4c544efd3e18`) exceed one Space's memory budget. Use short prompts and a short context (`CPU_MESH_MAX_CONTEXT` of 1024 or less), the layout `STAGE_RANGES=0-11,11-22,22-32,32-40`, and thinking off.
+- **GPU reference.** ZeroGPU bf16 with thinking off reached 23.9 tok/s, 46 ms TTFT, and 24/24 QA.
+- **First attempt.** All four stages loaded; stage 3 measured 7.28 GB RSS with a 10.11 GB peak. Calls between Spaces then failed with HTTP 429 from the Hugging Face ingress. The next run needs a read-only token in each stage's `STAGE_NEXT_HF_TOKEN` secret (`StageClient` sends it as a Bearer token).
+- **Approval.** Get the operator's approval before waking or changing any hosted Space. Pause every Space after the run.
+- **Acceptance.** `/v1/pipeline` reports ready with the expected layout. The OllaBridge verifier passes. Greedy output matches the GPU reference on the fixed prompts within the agreed quality target. Record per-stage peak memory, TTFT, and decode rate.
+
+After that, evaluate Qwen3-30B-A3B-Instruct-2507, once mixture-of-experts execution in `pipeline/model.py` and memory-bounded weight loading exist. The projected 2–3 tok/s is a hypothesis to test, not a result.
 
 ## First change for the Spaces target (original plan)
 
@@ -67,6 +75,8 @@ Run the existing checks from the repository root before opening a PR. For runtim
 
 ```bash
 python3 -m unittest -v deploy.test_hf_jobs transport.test_transport pipeline.test_pipeline tools.mcp.test_server
+# optional, about 100 s: the int8w replay check on real Qwen3-0.6B stages
+CPU_SHARD_QWEN3_06B_STAGES=/models/stages/qwen3-0.6b-4 python3 -m unittest pipeline.test_pipeline.TestInt8ReplayOnQwen3
 python3 -m py_compile runtime/launch.py integrations/ollabridge/verify.py
 CPU_MESH_API_KEY=config-validation-only docker compose config --quiet
 ```

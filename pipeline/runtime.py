@@ -10,6 +10,7 @@ missing state. The coordinator then replays the session from position 0.
 """
 
 import collections
+import re
 import os
 import threading
 import time
@@ -120,13 +121,28 @@ class StageRuntime:
                                                    header.get("options") or {})
         return wire.encode(payload, dtype, shape, **context), {}
 
+    def describe(self):
+        """What this stage serves: checkpoint identity and its place in the layer layout."""
+        return {"stage": self.index, "stages": self.count, "instance": self.instance,
+                "model": self.manifest.get("model"), "revision": self.revision,
+                "layers": [self.manifest["start"], self.manifest["end"]], "total_layers": self.manifest["layers"],
+                "settings": self.settings, "memory": process_memory()}
+
     def chain_route(self, header, payload):
-        mine = {"stage": self.index, "instance": self.instance, "revision": self.revision,
-                "layers": [self.manifest["start"], self.manifest["end"]], "settings": self.settings,
-                "memory": process_memory()}
-        chain = [mine]
+        """Describe this stage and every stage after it, within the caller's time budget."""
+        started = time.monotonic()
+        budget = float((header.get("options") or {}).get("budget_s") or 0) or None
+        chain = [self.describe()]
         if self.next:
-            downstream, _, _ = self.client().chain(wire.encode(b"", "u8", [0], stage=self.index + 1))
+            n = self.next
+            remaining = n["timeout"] if budget is None else max(budget - (time.monotonic() - started) - 0.25, 0.5)
+            client = StageClient(n["url"], n["key"], timeout=min(n["timeout"], remaining), cafile=n["cafile"],
+                                 hf_token=n["hf_token"])
+            try:
+                options = {"budget_s": remaining} if budget is not None else {}
+                downstream, _, _ = client.chain(wire.encode(b"", "u8", [0], stage=self.index + 1, options=options))
+            finally:
+                client.close()
             chain += downstream["options"]["chain"]
         return wire.encode(b"", "u8", [0], options={"chain": chain}), {}
 
@@ -187,9 +203,61 @@ class StageRuntime:
         result["timings"] = [mine] + result["timings"]
         return bytes(payload), header["dtype"], header["shape"], dict(options=result)
 
-    def chain(self):
-        """Instance, revision, and layers of this stage and every stage after it."""
-        return wire.decode(self.chain_route({}, b"")[0])[0]["options"]["chain"]
+    def chain(self, budget_s=None):
+        """Instance, revision, and layers of this stage and every stage after it.
+
+        budget_s bounds the whole walk: each hop gets what is left of it.
+        """
+        header = {"options": {"budget_s": budget_s}} if budget_s else {}
+        return wire.decode(self.chain_route(header, b"")[0])[0]["options"]["chain"]
+
+
+IMMUTABLE_REVISION = re.compile(r"^[0-9a-f]{40}$")
+
+
+def verify_chain(chain, expected_ranges=None):
+    """Problems that make a stage chain unfit to serve; an empty list means ready.
+
+    The chain must hold every stage 0..N-1 exactly once, in order, all built from
+    the same model at the same immutable commit (a 40-character hex revision, not
+    a branch or tag), with layer ranges that start at 0, meet end to end without
+    gaps or overlaps, and end at the model's last layer. If expected_ranges is
+    given (e.g. "0-11,11-22,22-33,33-36"), the ranges must match it exactly.
+    """
+    if not chain:
+        return ["no stages answered"]
+    problems = []
+    first = chain[0]
+    count, total = first.get("stages"), first.get("total_layers")
+    checkpoint = str(first.get("revision", "")).split(":")[0]
+    if not IMMUTABLE_REVISION.match(checkpoint):
+        problems.append(f"revision {checkpoint!r} is not an immutable 40-character commit hash")
+    indices = [entry.get("stage") for entry in chain]
+    if indices != list(range(len(chain))):
+        problems.append(f"stages answered in order {indices}, expected {list(range(len(chain)))}")
+    if count is not None and len(chain) != count:
+        problems.append(f"{len(chain)} of {count} stages answered")
+    for entry in chain[1:]:
+        for key in ("model", "revision", "stages", "total_layers"):
+            if entry.get(key) != first.get(key):
+                problems.append(f"stage {entry.get('stage')} has {key} {entry.get(key)!r}, stage 0 has {first.get(key)!r}")
+    end = 0
+    for entry in chain:
+        start, stop = entry.get("layers", [None, None])
+        if start is None or stop is None or start >= stop:
+            problems.append(f"stage {entry.get('stage')} has an empty layer range {entry.get('layers')}")
+        elif start < end:
+            problems.append(f"stage {entry.get('stage')} layers {start}-{stop} overlap the previous stage, which ends at {end}")
+        elif start > end:
+            problems.append(f"layers {end}-{start} are missing before stage {entry.get('stage')}")
+        end = stop if stop is not None else end
+    if total is not None and end != total:
+        problems.append(f"layers {end}-{total} are missing after the last stage")
+    if expected_ranges:
+        got = ",".join(f"{e['layers'][0]}-{e['layers'][1]}" for e in chain)
+        if got != expected_ranges:
+            problems.append(f"layout {got} differs from the configured {expected_ranges}")
+    return problems
 
 
 class SessionLost(RuntimeError):
@@ -266,8 +334,15 @@ class Coordinator:
             result["prefill_chunks"] = chunks
         return result
 
-    def _recover(self, error, replays):
-        """Count a replay; wait for the chain if a stage is down. Raises when out of replays."""
+    def _recover(self, error, replays, emitted):
+        """Count a replay; wait for the chain if a stage is down. Raises when out of replays.
+
+        A request that has emitted nothing fails at once when a stage is unavailable,
+        so a new request gets a bounded 503 instead of waiting for the chain. A request
+        that is already streaming waits up to unavailable_seconds and then replays.
+        """
+        if isinstance(error, StageUnavailable) and not emitted:
+            raise error
         self.replays += 1
         if replays > self.max_replays:
             raise error
@@ -305,7 +380,7 @@ class Coordinator:
                 return
             except (SessionLost, StageUnavailable) as error:
                 replays += 1
-                self._recover(error, replays)
+                self._recover(error, replays, bool(generated))
 
     def speculate(self, prompt, max_tokens, draft, k=4, stop=(), on_step=None, stats=None):
         """Greedy speculative decoding with a local draft model. Yields token IDs.
@@ -372,7 +447,7 @@ class Coordinator:
                 return
             except (SessionLost, StageUnavailable) as error:
                 replays += 1
-                self._recover(error, replays)
+                self._recover(error, replays, bool(generated))
 
     def _wait_for_chain(self):
         """Block until every stage answers, or raise StageUnavailable."""

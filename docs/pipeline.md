@@ -31,6 +31,23 @@ Every `/v1/forward` frame is HMAC-signed and carries the checkpoint revision **w
 
 ### Recovery and streaming
 
+- **Readiness.** `/health`, `/v1/models`, and new chat requests require a verified chain. Stage 0 asks the chain to describe itself within `CPU_MESH_READY_TIMEOUT` (10 s), and each hop gets the remaining budget. The chain is ready only when:
+  - every stage 0..N-1 answers once, in order;
+  - all stages report the same model and an immutable 40-character commit revision;
+  - layer ranges start at 0, meet end to end with no gap or overlap, and end at the last layer;
+  - the layout matches `STAGE_RANGES` (for example `0-11,11-22,22-32,32-40`), if that is set.
+
+  Otherwise those endpoints return 503 `pipeline_unavailable` with `Retry-After: 30` and the reasons, such as `3 of 4 stages answered`, `stages answered in order [0, 2, 1, 3]`, or `layers 1-4 overlap the previous stage`. A ready result is cached for 5 s, a failed one for 2 s. A request that finds a stage unavailable clears the cache. `/v1/pipeline` shows the chain, the problems, and the limits.
+- **Request limits.** Requests are validated before generation:
+  - messages need a known role and string or text-part content;
+  - `max_tokens` is an integer from 1 to `CPU_MESH_MAX_TOKENS`;
+  - `temperature` is between 0 and 2, and `top_p` is in (0, 1];
+  - at most 4 stop strings;
+  - `n` is 1;
+  - `chat_template_kwargs` accepts only `enable_thinking`.
+
+  The body is limited to `CPU_MESH_MAX_BODY` (256 KiB; 413 above it). Prompt plus `max_tokens` must fit `CPU_MESH_MAX_CONTEXT` (4096; 400 otherwise). At most `CPU_MESH_MAX_CONCURRENT` (4) requests generate at once; others get 429 with `Retry-After: 5`. The limit must not exceed `STAGE_MAX_SESSIONS`, so admitted sessions are never evicted from stage caches. A new request with a stage unreachable fails at once with 503. Only a request that is already streaming waits up to 60 s for the stage to return.
+- **Stop strings across chunks.** Text that could start a stop string is held back until the next token decides it, so no part of a stop string is ever streamed.
 - **Exact replay.** The coordinator records every call a request makes to the chain: position, tokens, options, and the tokens returned. If a stage restarts or evicts the session, the coordinator sees `session-lost`. It waits up to 60 s for the chain to answer again. It then replays the recorded calls with the original boundaries: the same prefill chunks, one-token decode steps, and speculative verify batches. Each replayed call must return the same tokens as before, or the request fails with `pipeline_inconsistent` rather than silently diverging.
 - **Why replay keeps the original boundaries.** Replaying generated tokens as one prefill batch changes the batch shape. With int8w weights that selects a different kernel (packed int8 at 256 rows or fewer, dequantize plus fp32 GEMM above). In a local test it changed greedy output in 2 of 8 Qwen3-0.6B prompts after stage 2 lost its state at token 40. With exact replay, all 8 match the uninterrupted run.
 - **Errors before the first token.** The API produces the first token before it sends any response. A failure up to that point returns an ordinary HTTP error with a JSON body:
@@ -49,8 +66,12 @@ Every `/v1/forward` frame is HMAC-signed and carries the checkpoint revision **w
 | OllaBridge verifier: auth, model discovery, JSON chat, SSE with usage | local and Spaces | pass |
 | Kill stage 2 mid-generation, restart it after 3 s | local | Recovered with one replay. 200 tokens identical to an uninterrupted run, 7.5 s slower |
 | Stage 2 loses state after 40 tokens, int8w Qwen3-0.6B, 8 prompts × 64 tokens (`TestInt8ReplayOnQwen3`) | local | **8/8** identical after exact replay (2/8 differed when generated tokens were replayed as one prefill batch) |
-| Streamed request with stage 2 stopped | local | HTTP 503 `pipeline_unavailable` with `Retry-After`, no 200 stream |
-| Tiny random Llama and Qwen3 checkpoints, unit tests in CI | CI | logits within 1e-5 of `transformers`, chunked prefill, HTTP chain, exact replay (call boundaries, KV equality with a shape-dependent stage, speculative verify batches), speculative = greedy, HTTP errors before the first token, 409/401 rejections |
+| Streamed request and `/v1/models` with stage 2 stopped, SmolLM2 four processes | local | HTTP 503 `pipeline_unavailable` with `Retry-After: 30` in under 10 ms (previously after a 60 s wait); ready again 3 s after restart |
+| Stage 3 killed mid-stream, restarted after 3 s (300 tokens) | local | One replay; streamed text identical to the uninterrupted run, ending in `[DONE]` |
+| Stage 3 killed mid-stream and left down | local | Stream ended after 59 s with an SSE error event and no `[DONE]` |
+| Wrong `STAGE_RANGES`, 3 concurrent requests with a limit of 2, 300 KB body, `max_tokens` 5000 | local | 503 naming the layout difference; 429 with `Retry-After: 5`; 413; 400 |
+| Resumed tokens vs an uninterrupted run, real int8w weights on a tiny Qwen3 (`TestInt8ReplayTokens`) | CI | 6 prompts × 2 failure points identical; fails on the earlier one-batch replay |
+| Tiny random Llama and Qwen3 checkpoints, unit tests in CI | CI | logits within 1e-5 of `transformers`, chunked prefill, HTTP chain, exact replay (call boundaries, KV equality with a shape-dependent stage, speculative verify batches), speculative = greedy, HTTP errors before the first token, readiness (missing, overlapping, out-of-order stages, mutable revision), request validation and limits, stop strings across chunks, 409/401 rejections |
 
 Reports: [`results/pipeline/`](../results/pipeline).
 
